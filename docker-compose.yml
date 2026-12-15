@@ -20,7 +20,7 @@ services:
         perm=$$(stat -c %a /pgdata/.permcheck)
         if [ "$$perm" != "700" ]; then
           echo "BLAD: katalog danych Postgresa nie obsluguje uprawnien Uniksa (exFAT/NTFS?)."
-          echo "Zamontuj obraz ext4: sudo bash scripts/mount-volumes.sh (w katalogu app_factory) albo ustaw PG_DATA_SOURCE."
+          echo "Ustaw w .env PG_DATA_SOURCE na katalog na ext4/xfs albo na cm_pg_tmp (wolumen Dockera)."
           exit 1
         fi
         chown ${UID:-1000}:${GID:-1000} /pgdata && chmod 700 /pgdata
@@ -183,5 +183,5 @@ services:
     security_opt: ["no-new-privileges:true"]
 
 volumes:
-  # Tylko tryb tymczasowy (PG_DATA_SOURCE=cm_pg_tmp). Docelowo dane leżą w ../../data/vol (ext4 w katalogu projektu).
+  # Używany tylko przy PG_DATA_SOURCE=cm_pg_tmp (np. gdy repozytorium leży na exFAT/NTFS).
   cm_pg_tmp:

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Idempotent demo seed: test admin account + demo contracts (5/20/60 days, one expired, one 3 days).
+# Idempotent demo seed: test admin account + demo contracts (5/20/60 days, one expired).
 # Touches ONLY the demo account and its contracts titled "[DEMO] ..."; other data is left alone.
 # Usage (from the project root, with the stack running):  bash scripts/seed-demo.sh
 set -euo pipefail

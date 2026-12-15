@@ -1,0 +1,55 @@
+# Wdrożenie
+
+Uruchomienie opisuje [README](../../README.md#szybki-start).
+
+## Porty
+
+| Port na hoście | Usługa | Uwagi |
+|---|---|---|
+| `${HTTP_BIND:-127.0.0.1}:${HTTP_PORT:-8090}` | `nginx` | aplikacja i API |
+| `127.0.0.1:${MAILPIT_UI_PORT:-8025}` | `mailpit` | tylko profile `dev` i `test` |
+
+Pozostałe usługi są dostępne wyłącznie w sieci Compose.
+
+## Dane trwałe
+
+Jedyne dane trwałe to baza PostgreSQL. Jej lokalizację wskazuje `PG_DATA_SOURCE` w `.env`:
+
+- **katalog** (w `.env.example`: `./data/postgres`, ignorowany przez Git), który musi leżeć na systemie plików obsługującym uprawnienia Uniksa, np. ext4 lub xfs;
+- **`cm_pg_tmp`**, czyli wolumen zarządzany przez Dockera, gdy repozytorium leży na exFAT lub NTFS.
+
+Kontener `db-init` sprawdza uprawnienia i przerywa start, jeśli lokalizacja ich nie obsługuje.
+
+Gdy zmienna nie jest ustawiona, `docker-compose.yml` używa katalogu poza repozytorium (`../../data/vol/contract-monitor/postgres`), dlatego warto ustawić ją jawnie.
+
+Zmiana `PG_DATA_SOURCE` w działającej instalacji **nie przenosi danych**: baza w nowym miejscu będzie pusta. Najpierw zrób kopię zapasową.
+
+## Kopia zapasowa i odtworzenie
+
+Kopia (przy działającej bazie):
+
+```bash
+docker compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > backup.dump
+```
+
+Odtworzenie do nowej, pustej bazy o nazwie `restored`:
+
+```bash
+docker compose stop backend
+docker compose exec -T db sh -c 'createdb -U "$POSTGRES_USER" restored'
+docker compose exec -T db sh -c 'pg_restore -U "$POSTGRES_USER" -d restored --no-owner' < backup.dump
+```
+
+Następnie ustaw `DB_NAME=restored` w `.env` i uruchom `docker compose up -d --wait`.
+
+Plik kopii zawiera dane umów i skróty haseł, więc przechowuj go poza repozytorium.
+
+## Aktualizacja
+
+Przed aktualizacją zrób kopię zapasową, a potem:
+
+```bash
+docker compose up -d --build --wait
+```
+
+Migracje bazy wykonują się przy starcie backendu. Jeśli korzystasz z Mailpit, dodaj `--profile dev`.
