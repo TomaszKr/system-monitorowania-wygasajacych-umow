@@ -52,6 +52,15 @@ docker compose --profile test run --rm frontend-test   # Vitest
 
 Testy e2e obejmują kody 200/201/204/400/401/403/404, izolację danych między użytkownikami oraz realną wysyłkę e-maila (weryfikowaną w API Mailpit).
 
+### E2E w przeglądarce (Playwright) i dane demo
+
+```bash
+bash scripts/seed-demo.sh                 # idempotentnie: konto testowe (admin) + 4 umowy [DEMO] (5, 20, 60 dni, po terminie)
+docker compose --profile e2e run --rm --build e2e   # 8 scenariuszy; zrzuty PNG w ${E2E_SCREENSHOTS_DIR:-./e2e/screenshots}
+```
+
+Dane konta testowego (`DEMO_ADMIN_EMAIL`, `DEMO_ADMIN_PASSWORD`) to wartości przykładowe z `.env.example`. Aby wystawić aplikację w sieci lokalnej (np. test z telefonu), ustaw `HTTP_BIND=0.0.0.0` w `.env` (domyślnie `127.0.0.1`) – tylko z danymi demo.
+
 ## Ograniczenia znane na dziś
 
 - Token JWT jest przechowywany w `localStorage` (ograniczone CSP z nginx); rozważyć ciasteczko `HttpOnly`.

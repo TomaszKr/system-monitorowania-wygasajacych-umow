@@ -86,7 +86,7 @@ services:
     image: nginxinc/nginx-unprivileged:1.27-alpine
     restart: unless-stopped
     ports:
-      - "127.0.0.1:${HTTP_PORT:-8090}:8080"
+      - "${HTTP_BIND:-127.0.0.1}:${HTTP_PORT:-8090}:8080"
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
     read_only: true
@@ -160,6 +160,27 @@ services:
     build:
       context: ./frontend
       target: test
+
+  # ---- e2e profile: Playwright in the Compose network against nginx (needs seeded demo data: bash scripts/seed-demo.sh)
+  # Run: docker compose --profile e2e run --rm e2e   (PNG screenshots land in ${E2E_SCREENSHOTS_DIR:-./e2e/screenshots})
+  e2e:
+    profiles: [e2e]
+    build:
+      context: ./e2e
+    user: "${UID:-1000}:${GID:-1000}"
+    ipc: host
+    environment:
+      BASE_URL: http://nginx:8080
+      DEMO_ADMIN_EMAIL: ${DEMO_ADMIN_EMAIL:-demo-admin@example.test}
+      DEMO_ADMIN_PASSWORD: ${DEMO_ADMIN_PASSWORD:-Demo-Test-Haslo-2026}
+      SCREENSHOTS_DIR: /screenshots
+      HOME: /tmp
+    volumes:
+      - ${E2E_SCREENSHOTS_DIR:-./e2e/screenshots}:/screenshots
+    depends_on:
+      nginx:
+        condition: service_healthy
+    security_opt: ["no-new-privileges:true"]
 
 volumes:
   # Tylko tryb tymczasowy (PG_DATA_SOURCE=cm_pg_tmp). Docelowo dane leżą w ../../data/vol (ext4 w katalogu projektu).

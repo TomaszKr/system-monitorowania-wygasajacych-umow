@@ -1,0 +1,10 @@
+{
+  "name": "contract-monitor-e2e",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": { "test": "playwright test" },
+  "devDependencies": {
+    "@playwright/test": "1.66.0",
+    "@types/node": "22.10.0"
+  }
+}
