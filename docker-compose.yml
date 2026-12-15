@@ -1,70 +1,166 @@
-version: '3.8'
+name: contract-monitor
 
-networks:
-  app_network:
-    driver: bridge
-    ipam:
-      config:
-        - subnet: ${NETWORK_PREFIX}.0/24
+x-hardening: &hardening
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
 
 services:
+  # One-shot: verifies the data location is not exFAT and hands it over to the unprivileged DB user.
+  db-init:
+    image: alpine:3.20
+    user: "0:0"
+    volumes:
+      - ${PG_DATA_SOURCE:-../../data/vol/contract-monitor/postgres}:/pgdata
+    command:
+      - sh
+      - -c
+      - |
+        # Functional check: exFAT/NTFS ignore chmod, which Postgres cannot tolerate.
+        mkdir -p /pgdata/.permcheck && chmod 700 /pgdata/.permcheck
+        perm=$$(stat -c %a /pgdata/.permcheck)
+        if [ "$$perm" != "700" ]; then
+          echo "BLAD: katalog danych Postgresa nie obsluguje uprawnien Uniksa (exFAT/NTFS?)."
+          echo "Zamontuj obraz ext4: sudo bash scripts/mount-volumes.sh (w katalogu app_factory) albo ustaw PG_DATA_SOURCE."
+          exit 1
+        fi
+        chown ${UID:-1000}:${GID:-1000} /pgdata && chmod 700 /pgdata
+    restart: "no"
+
   db:
     image: postgres:17-alpine
-    container_name: contract_db
+    user: "${UID:-1000}:${GID:-1000}"
     restart: unless-stopped
     environment:
-      POSTGRES_USER: user
-      POSTGRES_PASSWORD: ${DB_PASSWORD}
-      POSTGRES_DB: contracts_db
-    expose:
-      - "5432"
-    networks:
-      app_network:
-        ipv4_address: ${NETWORK_PREFIX}.10
+      POSTGRES_USER: ${DB_USER:-user}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?ustaw DB_PASSWORD w .env}
+      POSTGRES_DB: ${DB_NAME:-contracts_db}
+      PGDATA: /var/lib/postgresql/data/pgdata
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - ${PG_DATA_SOURCE:-../../data/vol/contract-monitor/postgres}:/var/lib/postgresql/data
+    expose: ["5432"]
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-user} -d ${DB_NAME:-contracts_db}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+    security_opt: ["no-new-privileges:true"]
 
   backend:
     build:
       context: ./backend
-      dockerfile: Dockerfile
-    container_name: contract_backend
+      target: runtime
     restart: unless-stopped
     env_file: .env
-    expose:
-      - "3000"
+    environment:
+      DB_HOST: db
+      DB_USER: ${DB_USER:-user}
+      DB_NAME: ${DB_NAME:-contracts_db}
+      TZ: ${TZ:-Europe/Warsaw}
+    expose: ["3000"]
+    read_only: true
+    tmpfs: ["/tmp"]
     depends_on:
-      - db
-    networks:
-      app_network:
-        ipv4_address: ${NETWORK_PREFIX}.11
+      db:
+        condition: service_healthy
+    <<: *hardening
 
   frontend:
     build:
       context: ./frontend
-      dockerfile: Dockerfile
-    container_name: contract_frontend
     restart: unless-stopped
-    expose:
-      - "80"
-    networks:
-      app_network:
-        ipv4_address: ${NETWORK_PREFIX}.12
+    expose: ["8080"]
+    read_only: true
+    tmpfs: ["/tmp"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/ >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    <<: *hardening
 
   nginx:
-    image: nginx:1.27-alpine
-    container_name: contract_proxy
+    image: nginxinc/nginx-unprivileged:1.27-alpine
     restart: unless-stopped
     ports:
-      - "80:80"
+      - "127.0.0.1:${HTTP_PORT:-8090}:8080"
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    read_only: true
+    tmpfs: ["/tmp"]
     depends_on:
-      - backend
-      - frontend
-    networks:
-      app_network:
-        ipv4_address: ${NETWORK_PREFIX}.13
+      backend:
+        condition: service_healthy
+      frontend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/nginx-health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    <<: *hardening
+
+  # Local SMTP sink: nothing leaves the machine. UI: http://127.0.0.1:${MAILPIT_UI_PORT:-8025}
+  mailpit:
+    profiles: [dev, test]
+    image: axllent/mailpit:v1.27
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${MAILPIT_UI_PORT:-8025}:8025"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    <<: *hardening
+
+  # ---- test profile: throwaway DB on tmpfs (also usable on exFAT); runs unit + e2e tests
+  db-test:
+    profiles: [test]
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: test
+      POSTGRES_PASSWORD: test
+      POSTGRES_DB: contracts_test
+    tmpfs: ["/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U test -d contracts_test"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+
+  backend-test:
+    profiles: [test]
+    build:
+      context: ./backend
+      target: test
+    environment:
+      DB_HOST: db-test
+      DB_USER: test
+      DB_PASSWORD: test
+      DB_NAME: contracts_test
+      JWT_SECRET: test-secret-not-for-production
+      TZ: UTC
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      MAIL_FROM: umowy@test.local
+      MAILPIT_API: http://mailpit:8025
+    command: sh -c "npm test && npm run test:e2e"
+    depends_on:
+      db-test:
+        condition: service_healthy
+      mailpit:
+        condition: service_healthy
+
+  frontend-test:
+    profiles: [test]
+    build:
+      context: ./frontend
+      target: test
 
 volumes:
-  postgres_data:
+  # Tylko tryb tymczasowy (PG_DATA_SOURCE=cm_pg_tmp). Docelowo dane leżą w ../../data/vol (ext4 w katalogu projektu).
+  cm_pg_tmp:
