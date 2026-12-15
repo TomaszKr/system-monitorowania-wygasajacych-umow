@@ -1,69 +1,131 @@
 # System Monitorowania Wygasających Umów
 
-Aplikacja webowa do pilnowania terminów ważności umów. Codziennie sprawdza daty wygaśnięcia i wysyła alerty e-mail przy progach 30, 14 i 7 dni (progi są konfigurowalne).
+Aplikacja webowa do pilnowania terminów ważności umów. Przechowuje rejestr umów, pokazuje na dashboardzie te, którym kończy się termin, i codziennie wysyła alerty e-mail przy progach 30, 14 i 7 dni (progi są konfigurowalne).
+
+## Funkcje
+
+- Rejestr umów (tytuł, kontrahent, opis, daty, osoba odpowiedzialna): dodawanie, edycja, usuwanie, wyszukiwanie i filtrowanie.
+- Statusy według liczby dni do końca: aktywna (ponad 30), ostrzeżenie (do 30), krytyczna (do 7), po terminie.
+- Powiadomienia e-mail z konfigurowalnymi progami i listą odbiorców, bez duplikatów.
+- Konta z rolami `admin` i `user`; użytkownik widzi własne umowy, administrator wszystkie.
+
+## Wymagania
+
+Docker z Docker Compose v2. Node.js i PostgreSQL nie muszą być zainstalowane na komputerze. Wszystkie polecenia uruchamia się w katalogu głównym repozytorium.
+
+## Szybki start
+
+```bash
+cp .env.example .env
+# w .env ustaw DB_PASSWORD i JWT_SECRET (losowe, długie), np. z: openssl rand -hex 32
+# UID i GID ustaw na wyniki poleceń: id -u, id -g
+docker compose --profile dev up -d --build --wait
+```
+
+Dane bazy trafiają domyślnie do `./data/postgres`, co wymaga systemu plików z uprawnieniami Uniksa (np. ext4, xfs). Jeśli repozytorium leży na exFAT lub NTFS, przed startem ustaw w `.env` `PG_DATA_SOURCE=cm_pg_tmp` (szczegóły: [docs/deployment](docs/deployment/README.md#dane-trwałe)).
+
+- Aplikacja: <http://127.0.0.1:8090>
+- Podgląd wysłanych e-maili (Mailpit, profil `dev`): <http://127.0.0.1:8025>
+
+Przy pierwszym wejściu formularz logowania proponuje utworzenie konta administratora. Rejestracja jest otwarta tylko dla pierwszego użytkownika (później `POST /api/auth/register` zwraca 403), a kolejne konta dodaje administrator w *Ustawieniach*. Zamiast tego można przed pierwszym startem ustawić w `.env` zmienne `ADMIN_EMAIL` i `ADMIN_PASSWORD`.
+
+Zatrzymanie bez utraty danych: `docker compose --profile dev stop`.
+
+## Konfiguracja
+
+Zmienne w pliku `.env` (wzór z komentarzami: [.env.example](.env.example)):
+
+| Zmienna | Znaczenie |
+|---|---|
+| `DB_PASSWORD`, `JWT_SECRET` | sekrety, wymagane |
+| `DB_USER`, `DB_NAME` | użytkownik i nazwa bazy |
+| `PG_DATA_SOURCE` | gdzie leżą dane bazy, patrz [docs/deployment](docs/deployment/README.md) |
+| `UID`, `GID` | użytkownik, z którym działa baza i testy w przeglądarce |
+| `HTTP_BIND`, `HTTP_PORT` | adres i port aplikacji (domyślnie `127.0.0.1:8090`) |
+| `MAILPIT_UI_PORT` | port podglądu e-maili (domyślnie 8025) |
+| `JWT_EXPIRES_IN` | czas ważności sesji (domyślnie `8h`) |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | opcjonalne konto administratora przy pierwszym starcie |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` | serwer poczty; w `.env.example` lokalny Mailpit |
+| `TZ`, `CRON_SCHEDULE` | strefa czasowa i harmonogram sprawdzania umów |
+
+Mailpit działa tylko w profilach `dev` i `test`. Bez nich ustaw własny serwer SMTP.
 
 ## Architektura
 
 | Usługa | Technologia | Rola |
 |---|---|---|
-| `nginx` | nginx-unprivileged 1.27 | jedyny publiczny punkt wejścia (`127.0.0.1:${HTTP_PORT:-8090}`), nagłówki bezpieczeństwa, limit prób logowania, `/api` → backend, `/` → frontend |
+| `nginx` | nginx-unprivileged 1.27 | jedyny punkt wejścia do aplikacji, nagłówki bezpieczeństwa, limit prób logowania, `/api` → backend, `/` → frontend |
 | `frontend` | React 19, TypeScript, Vite, Tailwind 4, React Router, Axios, React Hook Form | SPA: logowanie, dashboard, umowy, ustawienia |
 | `backend` | NestJS 11, TypeORM, Passport JWT, bcrypt, Nodemailer, `@nestjs/schedule` | API `/api/*`, cron powiadomień |
-| `db` | PostgreSQL 17 (alpine) | dane; nieudostępniona na zewnątrz |
-| `mailpit` (profil `dev`/`test`) | Mailpit 1.27 | lokalny odbiornik SMTP, żadna wiadomość nie opuszcza komputera |
+| `db` | PostgreSQL 17 (alpine) | dane; niedostępna z zewnątrz |
+| `db-init` | Alpine | jednorazowo przed startem bazy: sprawdza i przygotowuje katalog danych |
+| `mailpit` (profile `dev`, `test`) | Mailpit 1.27 | lokalny odbiornik SMTP, wiadomości nie opuszczają komputera |
+| `db-test`, `backend-test`, `frontend-test` (profil `test`) | Jest, Vitest | testy; backend używa tymczasowej bazy |
+| `e2e` (profil `e2e`) | Playwright | testy w przeglądarce |
 
-Schemat bazy: [docs/erd.md](docs/erd.md). Migracje TypeORM uruchamiają się przy starcie backendu.
+Migracje TypeORM uruchamiają się przy starcie backendu. Schemat bazy: [docs/erd.md](docs/erd.md).
 
-## Uruchomienie
+### Struktura repozytorium
 
-```bash
-cp .env.example .env          # uzupełnij DB_PASSWORD i JWT_SECRET (losowe, długie)
-docker compose up -d --build  # z COMPOSE_PROFILES=dev dodatkowo startuje Mailpit
 ```
-
-Aplikacja: <http://127.0.0.1:8090>. Podgląd e-maili (profil `dev`): <http://127.0.0.1:8025> (port zmienia `MAILPIT_UI_PORT`).
-
-Przy pierwszym wejściu formularz logowania proponuje utworzenie konta administratora (rejestracja otwarta tylko dla pierwszego użytkownika). Alternatywnie ustaw `ADMIN_EMAIL` i `ADMIN_PASSWORD` w `.env`. Kolejnych użytkowników dodaje administrator w *Ustawieniach*.
-
-> Uwaga: nie ma otwartej rejestracji po utworzeniu pierwszego konta (`POST /api/auth/register` zwraca 403).
-
-### Dane trwałe
-
-Postgres zapisuje dane w lokalizacji z `PG_DATA_SOURCE` (domyślnie `../../data/vol/contract-monitor/postgres`, czyli katalog `data/` w `app_factory`). Kontener `db-init` odmawia startu, jeśli lokalizacja nie obsługuje uprawnień Uniksa (np. exFAT, NTFS), zamiast zapisywać dane w złym miejscu. Szczegóły i sposób montowania obrazu ext4: `app_factory/docs/deployment/volumes.md`.
+backend/    API (NestJS): src/ z modułami, test/ z testami integracyjnymi
+frontend/   interfejs (React)
+e2e/        testy przeglądarkowe (Playwright)
+nginx/      konfiguracja reverse proxy
+scripts/    dane demonstracyjne
+docs/       schemat bazy i wdrożenie
+```
 
 ## Powiadomienia
 
 - Zadanie cron uruchamia się raz dziennie (`CRON_SCHEDULE`, domyślnie `0 8 * * *` w strefie `TZ`).
 - Dla każdej umowy wybierany jest najpilniejszy osiągnięty próg (np. 5 dni do końca → alert „7 dni”), więc alert dojdzie nawet po dniu przestoju.
 - Deduplikacja: tabela `notification_logs` ma unikalny klucz (umowa, data końca, próg). Ten sam alert nie wyjdzie dwa razy; nieudany jest ponawiany przy kolejnym przebiegu; zmiana daty końca uruchamia alerty od nowa.
-- Odbiorcy: adresy z ustawień użytkownika (domyślnie jego e-mail) oraz e-mail osoby odpowiedzialnej za umowę.
+- Odbiorcy: adresy z ustawień właściciela umowy (domyślnie jego e-mail) oraz e-mail osoby odpowiedzialnej za umowę.
 - Ręczne uruchomienie (admin): `POST /api/notifications/run`.
 
-## API (skrót)
+## API
 
-`POST /api/auth/login`, `GET /api/auth/me`, `GET|POST /api/contracts`, `GET|PATCH|DELETE /api/contracts/:id`, `GET /api/contracts/stats`, `GET|PUT /api/notifications/settings`, `POST /api/notifications/run` (admin), `GET /api/notifications/logs` (admin), `GET|POST /api/users` (admin), `GET /api/health`. Filtry listy: `q`, `status` (`active|warning|critical|expired`), `expiringInDays`.
+Endpointy `health`, `auth/status`, `auth/register` i `auth/login` są publiczne; pozostałe wymagają nagłówka `Authorization: Bearer <token>`.
+
+| Endpoint | Opis |
+|---|---|
+| `GET /api/health` | stan aplikacji i bazy |
+| `GET /api/auth/status` | czy otwarta jest rejestracja pierwszego konta |
+| `POST /api/auth/register` | utworzenie pierwszego konta |
+| `POST /api/auth/login` | logowanie, zwraca token |
+| `GET /api/auth/me` | zalogowany użytkownik |
+| `GET`, `POST /api/contracts` | lista (filtry `q`, `status` = `active`, `warning`, `critical` lub `expired`, `expiringInDays`) i dodawanie |
+| `GET`, `PATCH`, `DELETE /api/contracts/:id` | szczegóły, edycja, usunięcie |
+| `GET /api/contracts/stats` | liczniki na dashboard |
+| `GET`, `PUT /api/notifications/settings` | ustawienia powiadomień |
+| `POST /api/notifications/run`, `GET /api/notifications/logs` | (admin) ręczne sprawdzenie i historia alertów |
+| `GET`, `POST /api/users` | (admin) użytkownicy |
 
 ## Testy
 
 ```bash
-docker compose --profile test run --rm backend-test    # Jest: jednostkowe + e2e (Supertest) na tymczasowej bazie i Mailpit
-docker compose --profile test run --rm frontend-test   # Vitest
+docker compose --profile test run --rm --build backend-test    # Jest: jednostkowe i integracyjne (Supertest)
+docker compose --profile test run --rm --build frontend-test   # Vitest
 ```
 
-Testy e2e obejmują kody 200/201/204/400/401/403/404, izolację danych między użytkownikami oraz realną wysyłkę e-maila (weryfikowaną w API Mailpit).
+Testy integracyjne backendu używają tymczasowej bazy i Mailpit; sprawdzają kody odpowiedzi, izolację danych między użytkownikami i wysyłkę e-maila.
 
-### E2E w przeglądarce (Playwright) i dane demo
+### Testy w przeglądarce i dane demo
+
+Wymagają działającej aplikacji. `scripts/seed-demo.sh` tworzy konto testowe z rolą administratora i cztery umowy oznaczone `[DEMO]` (5, 20 i 60 dni do końca oraz jedna po terminie). Można go uruchamiać wielokrotnie.
 
 ```bash
-bash scripts/seed-demo.sh                 # idempotentnie: konto testowe (admin) + 4 umowy [DEMO] (5, 20, 60 dni, po terminie)
-docker compose --profile e2e run --rm --build e2e   # 8 scenariuszy; zrzuty PNG w ${E2E_SCREENSHOTS_DIR:-./e2e/screenshots}
+bash scripts/seed-demo.sh
+docker compose --profile e2e run --rm --build e2e   # 8 scenariuszy
 ```
 
-Dane konta testowego (`DEMO_ADMIN_EMAIL`, `DEMO_ADMIN_PASSWORD`) to wartości przykładowe z `.env.example`. Aby wystawić aplikację w sieci lokalnej (np. test z telefonu), ustaw `HTTP_BIND=0.0.0.0` w `.env` (domyślnie `127.0.0.1`) – tylko z danymi demo.
+Zrzuty ekranu trafiają do `./e2e/screenshots` (zmienisz to przez `E2E_SCREENSHOTS_DIR`). Dane logowania konta testowego to `DEMO_ADMIN_EMAIL` i `DEMO_ADMIN_PASSWORD`, domyślnie wartości z `.env.example`. Są publiczne, więc seeda nie uruchamiaj na instalacji z prawdziwymi danymi.
 
-## Ograniczenia znane na dziś
+## Ograniczenia
 
-- Token JWT jest przechowywany w `localStorage` (ograniczone CSP z nginx); rozważyć ciasteczko `HttpOnly`.
-- Brak odświeżania tokenu (ważność `JWT_EXPIRES_IN`, domyślnie 8 h).
-- Brak testów przeglądarkowych E2E interfejsu (poza ręcznym sprawdzeniem renderowania).
-- Brak potoku CI (`.github/workflows` nie został dodany).
+- Token JWT jest przechowywany w `localStorage` (ryzyko ogranicza CSP ustawione w nginx).
+- Brak odświeżania tokenu.
+- Aplikacja serwuje HTTP; dostęp spoza komputera wymaga reverse proxy z TLS.
+- Brak potoku CI.
+- Brak automatycznych kopii zapasowych (ręczna: [docs/deployment](docs/deployment/README.md)).
