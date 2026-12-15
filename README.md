@@ -1,51 +1,60 @@
 # System Monitorowania Wygasających Umów
 
-## Opis
-Projekt jest nowoczesną aplikacją webową, która pozwala firmom na efektywne zarządzanie terminami ważności ich kontraktów. System automatycznie monitoruje daty wygaśnięcia i wysyła alerty e-mail, co zapobiega nieplanowanym przerwom w świadczeniu usług lub utracie korzystnych warunków umowy.
-
-## Wymagania
-- Docker & Docker Compose
-- Node.js 22+ (do lokalnego rozwoju)
-- PostgreSQL 17
-- Dostęp do serwera SMTP (do wysyłki e-maili)
-
-## Instalacja
-1. Sklonuj repozytorium:
-   ```bash
-   git clone https://github.com/user/contract-monitor.git
-   cd contract-monitor
-   ```
-2. Stwórz plik `.env` w głównym katalogrze i wypełnij go danymi:
-   ```env
-   NETWORK_PREFIX=172.20.0
-   DB_PASSWORD=secret_password
-   JWT_SECRET=my_super_secret_key
-   SMTP_HOST=smtp.example.com
-   SMTP_USER=user@example.com
-   SMTP_PASS=password
-   ```
-3. Uruchom aplikację za pomocą Docker Compose:
-   ```bash
-   docker-compose up -d --build
-   ```
-
-## Użycie
-- Aplikacja jest dostępna pod adresem `http://localhost`.
-- Po pierwszym uruchomieniu utwórz konto administratora poprzez endpoint `/api/auth/register` lub skrypt inicjalizacyjny.
-- Dodaj umowy w zakładce "Umowy", określając datę końcową i osobę odpowiedzialną.
-- Monitoruj nadchodzące terminy w panelu "Dashboard".
+Aplikacja webowa do pilnowania terminów ważności umów. Codziennie sprawdza daty wygaśnięcia i wysyła alerty e-mail przy progach 30, 14 i 7 dni (progi są konfigurowalne).
 
 ## Architektura
-System opiera się na architekturze klient-serwer:
-- **Frontend**: React z TypeScript i Tailwind CSS (SPA).
-- **Backend**: NestJS (Node.js) z architekturą modułową.
-- **Baza danych**: PostgreSQL do przechowywania relacyjnych danych o umowach i użytkownikach.
-- **Reverse Proxy**: Nginx zarządzający ruchem i bezpieczeństwem.
-- **Task Scheduler**: Wbudowany moduł Cron w NestJS do obsługi powiadomień.
 
-## Wkład w projekt
-1. Stwórz fork projektu.
-2. Stwórz nową gałąź (`git checkout -b feature/AmazingFeature`).
-3. Zastosuj zmiany i zacommituj (`git commit -m 'Add some AmazingFeature'`).
-4. Push na gałąź (`git push origin feature/AmazingFeature`).
-5. Otwórz Pull Request.
+| Usługa | Technologia | Rola |
+|---|---|---|
+| `nginx` | nginx-unprivileged 1.27 | jedyny publiczny punkt wejścia (`127.0.0.1:${HTTP_PORT:-8090}`), nagłówki bezpieczeństwa, limit prób logowania, `/api` → backend, `/` → frontend |
+| `frontend` | React 19, TypeScript, Vite, Tailwind 4, React Router, Axios, React Hook Form | SPA: logowanie, dashboard, umowy, ustawienia |
+| `backend` | NestJS 11, TypeORM, Passport JWT, bcrypt, Nodemailer, `@nestjs/schedule` | API `/api/*`, cron powiadomień |
+| `db` | PostgreSQL 17 (alpine) | dane; nieudostępniona na zewnątrz |
+| `mailpit` (profil `dev`/`test`) | Mailpit 1.27 | lokalny odbiornik SMTP, żadna wiadomość nie opuszcza komputera |
+
+Schemat bazy: [docs/erd.md](docs/erd.md). Migracje TypeORM uruchamiają się przy starcie backendu.
+
+## Uruchomienie
+
+```bash
+cp .env.example .env          # uzupełnij DB_PASSWORD i JWT_SECRET (losowe, długie)
+docker compose up -d --build  # z COMPOSE_PROFILES=dev dodatkowo startuje Mailpit
+```
+
+Aplikacja: <http://127.0.0.1:8090>. Podgląd e-maili (profil `dev`): <http://127.0.0.1:8025> (port zmienia `MAILPIT_UI_PORT`).
+
+Przy pierwszym wejściu formularz logowania proponuje utworzenie konta administratora (rejestracja otwarta tylko dla pierwszego użytkownika). Alternatywnie ustaw `ADMIN_EMAIL` i `ADMIN_PASSWORD` w `.env`. Kolejnych użytkowników dodaje administrator w *Ustawieniach*.
+
+> Uwaga: nie ma otwartej rejestracji po utworzeniu pierwszego konta (`POST /api/auth/register` zwraca 403).
+
+### Dane trwałe
+
+Postgres zapisuje dane w lokalizacji z `PG_DATA_SOURCE` (domyślnie `../../data/vol/contract-monitor/postgres`, czyli katalog `data/` w `app_factory`). Kontener `db-init` odmawia startu, jeśli lokalizacja nie obsługuje uprawnień Uniksa (np. exFAT, NTFS), zamiast zapisywać dane w złym miejscu. Szczegóły i sposób montowania obrazu ext4: `app_factory/docs/deployment/volumes.md`.
+
+## Powiadomienia
+
+- Zadanie cron uruchamia się raz dziennie (`CRON_SCHEDULE`, domyślnie `0 8 * * *` w strefie `TZ`).
+- Dla każdej umowy wybierany jest najpilniejszy osiągnięty próg (np. 5 dni do końca → alert „7 dni”), więc alert dojdzie nawet po dniu przestoju.
+- Deduplikacja: tabela `notification_logs` ma unikalny klucz (umowa, data końca, próg). Ten sam alert nie wyjdzie dwa razy; nieudany jest ponawiany przy kolejnym przebiegu; zmiana daty końca uruchamia alerty od nowa.
+- Odbiorcy: adresy z ustawień użytkownika (domyślnie jego e-mail) oraz e-mail osoby odpowiedzialnej za umowę.
+- Ręczne uruchomienie (admin): `POST /api/notifications/run`.
+
+## API (skrót)
+
+`POST /api/auth/login`, `GET /api/auth/me`, `GET|POST /api/contracts`, `GET|PATCH|DELETE /api/contracts/:id`, `GET /api/contracts/stats`, `GET|PUT /api/notifications/settings`, `POST /api/notifications/run` (admin), `GET /api/notifications/logs` (admin), `GET|POST /api/users` (admin), `GET /api/health`. Filtry listy: `q`, `status` (`active|warning|critical|expired`), `expiringInDays`.
+
+## Testy
+
+```bash
+docker compose --profile test run --rm backend-test    # Jest: jednostkowe + e2e (Supertest) na tymczasowej bazie i Mailpit
+docker compose --profile test run --rm frontend-test   # Vitest
+```
+
+Testy e2e obejmują kody 200/201/204/400/401/403/404, izolację danych między użytkownikami oraz realną wysyłkę e-maila (weryfikowaną w API Mailpit).
+
+## Ograniczenia znane na dziś
+
+- Token JWT jest przechowywany w `localStorage` (ograniczone CSP z nginx); rozważyć ciasteczko `HttpOnly`.
+- Brak odświeżania tokenu (ważność `JWT_EXPIRES_IN`, domyślnie 8 h).
+- Brak testów przeglądarkowych E2E interfejsu (poza ręcznym sprawdzeniem renderowania).
+- Brak potoku CI (`.github/workflows` nie został dodany).
