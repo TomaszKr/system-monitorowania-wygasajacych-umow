@@ -8,10 +8,10 @@ export const STATUS_LABEL: Record<Status, string> = {
 };
 
 export const STATUS_CLASS: Record<Status, string> = {
-  expired: 'bg-slate-200 text-slate-800 ring-slate-300',
-  critical: 'bg-red-100 text-red-800 ring-red-300',
-  warning: 'bg-amber-100 text-amber-900 ring-amber-300',
-  active: 'bg-emerald-100 text-emerald-800 ring-emerald-300',
+  expired: 'bg-expired-bg text-expired-fg ring-expired-ring',
+  critical: 'bg-critical-bg text-critical-fg ring-critical-ring',
+  warning: 'bg-warning-bg text-warning-fg ring-warning-ring',
+  active: 'bg-active-bg text-active-fg ring-active-ring',
 };
 
 export function daysLabel(days: number): string {

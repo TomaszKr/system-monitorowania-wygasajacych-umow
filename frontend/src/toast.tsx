@@ -17,9 +17,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastCtx.Provider value={push}>
       {children}
-      <div role="status" aria-live="polite" className="fixed bottom-4 right-4 z-50 flex max-w-sm flex-col gap-2">
+      {/* Phones: full width above the bottom tab bar; desktop: bottom-right corner. */}
+      <div role="status" aria-live="polite" className="fixed inset-x-3 bottom-20 z-50 flex flex-col gap-2 md:inset-x-auto md:right-4 md:bottom-4 md:max-w-sm">
         {items.map((t) => (
-          <div key={t.id} className={`rounded-lg px-4 py-3 text-sm shadow-lg ${t.kind === 'success' ? 'bg-emerald-600 text-white' : 'bg-red-600 text-white'}`}>
+          <div key={t.id} className={`rounded-lg px-4 py-3 text-sm font-medium text-white shadow-lg ${t.kind === 'success' ? 'bg-toast-success' : 'bg-toast-error'}`}>
             {t.text}
           </div>
         ))}

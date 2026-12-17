@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { cloneElement, useEffect, useState, type ReactElement } from 'react';
 import { useForm } from 'react-hook-form';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, errorMessage } from '../api';
 import { EMAIL_RE, todayLocalIso } from '../format';
 import { useToast } from '../toast';
 import type { Contract } from '../types';
+import { alertCls, btnPrimary, btnSecondary, cardCls, errorCls, fieldA11y, inputCls, labelCls, useDocumentTitle } from '../ui';
 
 interface Form {
   title: string;
@@ -16,7 +17,7 @@ interface Form {
   responsibleEmail: string;
 }
 
-const input = 'w-full rounded-md border border-slate-300 px-3 py-2';
+const input = inputCls;
 
 export function ContractFormPage() {
   const { id } = useParams();
@@ -26,6 +27,7 @@ export function ContractFormPage() {
   const [original, setOriginal] = useState<string | null>(null);
   const [serverError, setServerError] = useState('');
   const { register, handleSubmit, reset, getValues, formState: { errors, isSubmitting } } = useForm<Form>();
+  useDocumentTitle(editing ? 'Edycja umowy' : 'Nowa umowa');
 
   useEffect(() => {
     if (!id) return;
@@ -51,18 +53,19 @@ export function ContractFormPage() {
     }
   };
 
-  const field = (name: keyof Form, label: string, node: React.ReactNode) => (
+  // Labels ending with "*" are required; the input gets aria-required and is linked to its error message.
+  const field = (name: keyof Form, label: string, node: ReactElement<Record<string, unknown>>) => (
     <div>
-      <label htmlFor={name} className="mb-1 block text-sm font-medium">{label}</label>
-      {node}
-      {errors[name] && <p role="alert" className="mt-1 text-sm text-red-600">{errors[name]?.message}</p>}
+      <label htmlFor={name} className={labelCls}>{label}</label>
+      {cloneElement(node, fieldA11y(name, !!errors[name], label.endsWith('*')))}
+      {errors[name] && <p id={`${name}-err`} role="alert" className={errorCls}>{errors[name]?.message}</p>}
     </div>
   );
 
   return (
     <div className="mx-auto max-w-2xl space-y-4">
       <h1 className="text-2xl font-semibold">{editing ? 'Edycja umowy' : 'Nowa umowa'}</h1>
-      <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-4 rounded-xl bg-white p-6 shadow-sm">
+      <form onSubmit={handleSubmit(onSubmit)} noValidate className={`space-y-4 ${cardCls}`}>
         {field('title', 'Nazwa umowy *', <input id="title" className={input} {...register('title', { required: 'Podaj nazwę umowy', maxLength: { value: 200, message: 'Maksymalnie 200 znaków' } })} />)}
         {field('counterparty', 'Kontrahent *', <input id="counterparty" className={input} {...register('counterparty', { required: 'Podaj kontrahenta', maxLength: { value: 200, message: 'Maksymalnie 200 znaków' } })} />)}
         <div className="grid gap-4 sm:grid-cols-2">
@@ -75,10 +78,10 @@ export function ContractFormPage() {
         {field('responsiblePerson', 'Osoba odpowiedzialna *', <input id="responsiblePerson" className={input} {...register('responsiblePerson', { required: 'Podaj osobę odpowiedzialną', maxLength: { value: 200, message: 'Maksymalnie 200 znaków' } })} />)}
         {field('responsibleEmail', 'E-mail osoby odpowiedzialnej (dostanie alerty)', <input id="responsibleEmail" type="email" className={input} {...register('responsibleEmail', { pattern: { value: EMAIL_RE, message: 'Nieprawidłowy adres e-mail' } })} />)}
         {field('description', 'Opis', <textarea id="description" rows={3} className={input} {...register('description', { maxLength: { value: 5000, message: 'Maksymalnie 5000 znaków' } })} />)}
-        {serverError && <p role="alert" className="rounded-md bg-red-50 p-2 text-sm text-red-700">{serverError}</p>}
-        <div className="flex gap-3">
-          <button disabled={isSubmitting} className="rounded-md bg-slate-900 px-4 py-2 font-medium text-white hover:bg-slate-700 disabled:opacity-60">Zapisz</button>
-          <Link to="/contracts" className="rounded-md border border-slate-300 px-4 py-2 hover:bg-slate-100">Anuluj</Link>
+        {serverError && <p role="alert" className={alertCls}>{serverError}</p>}
+        <div className="grid gap-3 sm:flex">
+          <button disabled={isSubmitting} className={btnPrimary}>Zapisz</button>
+          <Link to="/contracts" className={btnSecondary}>Anuluj</Link>
         </div>
       </form>
     </div>
