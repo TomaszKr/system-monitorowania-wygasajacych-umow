@@ -1,1 +1,116 @@
 @import "tailwindcss";
+
+/* Dark mode is driven by the `dark` class on <html> (set by public/theme-init.js and ThemeProvider),
+   so the user can override the system preference. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Semantic colour tokens. Every text/background pair below was checked for WCAG 2.2 AA contrast
+   (text >= 4.5:1, form borders and focus ring >= 3:1) in both themes – see docs/accessibility.md.
+   Hex values (not oklch) keep automated contrast checks (axe-core) able to evaluate them. */
+@theme {
+  --color-bg: #f8fafc;
+  --color-surface: #ffffff;
+  --color-surface-2: #f1f5f9;
+  --color-fg: #0f172a;
+  --color-muted: #475569;
+  --color-border: #e2e8f0;
+  --color-field: #64748b;
+  --color-primary: #0f172a;
+  --color-primary-hover: #334155;
+  --color-on-primary: #ffffff;
+  --color-link: #1d4ed8;
+  --color-focus: #2563eb;
+  --color-danger: #b91c1c;
+  --color-danger-bg: #fef2f2;
+  --color-nav-active: #0f172a;
+  --color-on-nav-active: #ffffff;
+  --color-nav-hover: #e2e8f0;
+
+  --color-critical-bg: #fee2e2;
+  --color-critical-fg: #991b1b;
+  --color-critical-ring: #fca5a5;
+  --color-warning-bg: #fef3c7;
+  --color-warning-fg: #78350f;
+  --color-warning-ring: #fcd34d;
+  --color-active-bg: #d1fae5;
+  --color-active-fg: #065f46;
+  --color-active-ring: #6ee7b7;
+  --color-expired-bg: #e2e8f0;
+  --color-expired-fg: #1e293b;
+  --color-expired-ring: #94a3b8;
+
+  --color-toast-success: #047857;
+  --color-toast-error: #b91c1c;
+}
+
+.dark {
+  --color-bg: #020617;
+  --color-surface: #0f172a;
+  --color-surface-2: #1e293b;
+  --color-fg: #f1f5f9;
+  --color-muted: #94a3b8;
+  --color-border: #334155;
+  --color-field: #94a3b8;
+  --color-primary: #e2e8f0;
+  --color-primary-hover: #cbd5e1;
+  --color-on-primary: #0f172a;
+  --color-link: #93c5fd;
+  --color-focus: #60a5fa;
+  --color-danger: #fca5a5;
+  --color-danger-bg: #450a0a;
+  --color-nav-active: #e2e8f0;
+  --color-on-nav-active: #0f172a;
+  --color-nav-hover: #1e293b;
+
+  --color-critical-bg: #450a0a;
+  --color-critical-fg: #fecaca;
+  --color-critical-ring: #b91c1c;
+  --color-warning-bg: #451a03;
+  --color-warning-fg: #fde68a;
+  --color-warning-ring: #b45309;
+  --color-active-bg: #022c22;
+  --color-active-fg: #a7f3d0;
+  --color-active-ring: #047857;
+  --color-expired-bg: #1e293b;
+  --color-expired-fg: #e2e8f0;
+  --color-expired-ring: #64748b;
+}
+
+:root {
+  color-scheme: light;
+}
+:root.dark {
+  color-scheme: dark;
+}
+
+@layer base {
+  /* Phones: keep focused/scrolled-to elements clear of the fixed bottom tab bar (WCAG 2.4.11). */
+  html {
+    scroll-padding-bottom: 6rem;
+  }
+  @media (width >= 48rem) {
+    html {
+      scroll-padding-bottom: 0;
+    }
+  }
+  body {
+    @apply bg-bg text-fg antialiased;
+  }
+  ::placeholder {
+    color: var(--color-muted);
+    opacity: 1;
+  }
+  /* One consistent, high-contrast focus indicator (WCAG 2.4.7 / 2.4.11). */
+  :focus-visible {
+    outline: 3px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      transition-duration: 0.01ms !important;
+      animation-duration: 0.01ms !important;
+    }
+  }
+}

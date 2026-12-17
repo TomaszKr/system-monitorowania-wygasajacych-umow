@@ -9,7 +9,7 @@ import { SettingsPage } from './pages/SettingsPage';
 
 function Protected() {
   const { user, loading } = useAuth();
-  if (loading) return <p className="p-6 text-slate-500">Ładowanie…</p>;
+  if (loading) return <p role="status" className="p-6 text-muted">Ładowanie…</p>;
   return user ? <Layout /> : <Navigate to="/login" replace />;
 }
 

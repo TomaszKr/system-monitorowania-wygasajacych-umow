@@ -8,6 +8,7 @@ Aplikacja webowa do pilnowania terminów ważności umów. Przechowuje rejestr u
 - Statusy według liczby dni do końca: aktywna (ponad 30), ostrzeżenie (do 30), krytyczna (do 7), po terminie.
 - Powiadomienia e-mail z konfigurowalnymi progami i listą odbiorców, bez duplikatów.
 - Konta z rolami `admin` i `user`; użytkownik widzi własne umowy, administrator wszystkie.
+- Interfejs mobile-first (na telefonie dolny pasek nawigacji i karty zamiast tabeli), motyw jasny, ciemny lub systemowy, sprawdzany pod kątem WCAG 2.2 AA ([docs/accessibility.md](docs/accessibility.md)).
 
 ## Wymagania
 
@@ -106,7 +107,7 @@ Endpointy `health`, `auth/status`, `auth/register` i `auth/login` są publiczne;
 
 ```bash
 docker compose --profile test run --rm --build backend-test    # Jest: jednostkowe i integracyjne (Supertest)
-docker compose --profile test run --rm --build frontend-test   # Vitest
+docker compose --profile test run --rm --build frontend-test   # Vitest (w tym kontrast kolorów obu motywów)
 ```
 
 Testy integracyjne backendu używają tymczasowej bazy i Mailpit; sprawdzają kody odpowiedzi, izolację danych między użytkownikami i wysyłkę e-maila.
@@ -117,7 +118,7 @@ Wymagają działającej aplikacji. `scripts/seed-demo.sh` tworzy konto testowe z
 
 ```bash
 bash scripts/seed-demo.sh
-docker compose --profile e2e run --rm --build e2e   # 8 scenariuszy
+docker compose --profile e2e run --rm --build e2e   # 22 scenariusze, w tym motywy i axe-core (WCAG 2.2 AA)
 ```
 
 Zrzuty ekranu trafiają do `./e2e/screenshots` (zmienisz to przez `E2E_SCREENSHOTS_DIR`). Dane logowania konta testowego to `DEMO_ADMIN_EMAIL` i `DEMO_ADMIN_PASSWORD`, domyślnie wartości z `.env.example`. Są publiczne, więc seeda nie uruchamiaj na instalacji z prawdziwymi danymi.
