@@ -1,20 +1,26 @@
 import { ForbiddenException, Injectable, Logger, OnModuleInit, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
-import { User } from '../database/entities';
+import type { AuthUser } from '../common/decorators';
 import { UsersService } from '../users/users.service';
+import { SessionClaims, parseDurationSeconds, sessionDeadline, sessionStart, shouldRenew } from './session-renewal';
 
 export interface Session {
   accessToken: string;
   maxAgeMs: number;
-  user: User;
+  user: AuthUser;
 }
 
 @Injectable()
 export class AuthService implements OnModuleInit {
   private readonly log = new Logger(AuthService.name);
 
-  constructor(private readonly users: UsersService, private readonly jwt: JwtService, private readonly config: ConfigService) {}
+  /** Hard cap of a session from the login (SESSION_MAX_AGE), validated at startup. */
+  private readonly maxSessionSec: number;
+
+  constructor(private readonly users: UsersService, private readonly jwt: JwtService, private readonly config: ConfigService) {
+    this.maxSessionSec = parseDurationSeconds(config.get<string>('SESSION_MAX_AGE'));
+  }
 
   /** Optional admin seed from env (ADMIN_EMAIL + ADMIN_PASSWORD), only when there are no users yet. */
   async onModuleInit() {
@@ -26,11 +32,32 @@ export class AuthService implements OnModuleInit {
     this.log.log(`Utworzono konto administratora ${email} z konfiguracji`);
   }
 
-  /** Signs a session JWT. `maxAgeMs` follows the token's own `exp`, so the cookie never outlives it. */
-  private token(user: User): Session {
-    const accessToken = this.jwt.sign({ sub: user.id, email: user.email, role: user.role });
-    const { exp } = this.jwt.decode<{ exp: number }>(accessToken);
+  /**
+   * Signs a session JWT valid for JWT_EXPIRES_IN, but never past the session's hard cap
+   * (`authTime` + SESSION_MAX_AGE). `maxAgeMs` follows the token's own `exp`, so the cookie never outlives it.
+   * The payload is always built fresh: jsonwebtoken rejects a payload that already has `exp`.
+   */
+  private token(user: AuthUser, authTime = Math.floor(Date.now() / 1000)): Session {
+    const payload = { sub: user.id, email: user.email, role: user.role, auth_time: authTime };
+    let accessToken = this.jwt.sign(payload);
+    let { exp } = this.jwt.decode<{ exp: number }>(accessToken);
+    const deadline = sessionDeadline(authTime, this.maxSessionSec);
+    if (exp > deadline) {
+      accessToken = this.jwt.sign(payload, { expiresIn: Math.max(1, deadline - Math.floor(Date.now() / 1000)) });
+      exp = this.jwt.decode<{ exp: number }>(accessToken).exp;
+    }
     return { accessToken, maxAgeMs: exp * 1000 - Date.now(), user };
+  }
+
+  /**
+   * Sliding renewal: a fresh token for an already verified one, when past half of its lifetime.
+   * `user` comes from the DB (JwtStrategy.validate), so a changed role or e-mail lands in the new token.
+   * Returns null when no renewal is due (fresh token, hard cap reached, unreadable claims).
+   */
+  renew(verifiedToken: string, user: AuthUser, now = Date.now()): Session | null {
+    const claims = this.jwt.decode<SessionClaims | null>(verifiedToken);
+    if (!claims || !shouldRenew(claims, Math.floor(now / 1000), this.maxSessionSec)) return null;
+    return this.token(user, sessionStart(claims)!);
   }
 
   /** Open registration is allowed only for the very first account, which becomes the admin. */

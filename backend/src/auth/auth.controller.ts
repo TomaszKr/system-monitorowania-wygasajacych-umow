@@ -4,7 +4,8 @@ import { IsEmail, IsString, MaxLength, MinLength } from 'class-validator';
 import type { Response } from 'express';
 import { AuthUser, CurrentUser, Public } from '../common/decorators';
 import { AuthService, Session } from './auth.service';
-import { SESSION_COOKIE, isCookieSecure, sessionCookieOptions } from './session-cookie';
+import { NoSessionRenewal } from './session-renewal.interceptor';
+import { SESSION_COOKIE, isCookieSecure, sessionCookieOptions, setSessionCookie } from './session-cookie';
 
 export class RegisterDto {
   @IsEmail() @MaxLength(255) email!: string;
@@ -26,7 +27,7 @@ export class AuthController {
 
   /** The JWT goes only into the HttpOnly cookie; the body carries the user, never the token. */
   private startSession(res: Response, s: Session) {
-    res.cookie(SESSION_COOKIE, s.accessToken, sessionCookieOptions(this.secureCookie, s.maxAgeMs));
+    setSessionCookie(res, s.accessToken, s.maxAgeMs, this.secureCookie);
     return { user: s.user };
   }
 
@@ -45,8 +46,8 @@ export class AuthController {
     return this.startSession(res, await this.auth.login(dto.email, dto.password));
   }
 
-  /** Public on purpose: an expired session must still be able to clear its cookie. */
-  @Public() @Post('logout') @HttpCode(204)
+  /** Public on purpose: an expired session must still be able to clear its cookie. Never renews the session. */
+  @Public() @NoSessionRenewal() @Post('logout') @HttpCode(204)
   logout(@Res({ passthrough: true }) res: Response) {
     res.clearCookie(SESSION_COOKIE, sessionCookieOptions(this.secureCookie));
   }

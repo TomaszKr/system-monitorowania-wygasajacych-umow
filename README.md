@@ -45,7 +45,8 @@ Zmienne w pliku `.env` (wzór z komentarzami: [.env.example](.env.example)):
 | `UID`, `GID` | użytkownik, z którym działa baza i testy w przeglądarce |
 | `HTTP_BIND`, `HTTP_PORT` | adres i port aplikacji (domyślnie `127.0.0.1:8090`) |
 | `MAILPIT_UI_PORT` | port podglądu e-maili (domyślnie 8025) |
-| `JWT_EXPIRES_IN` | czas ważności sesji (domyślnie `8h`) |
+| `JWT_EXPIRES_IN` | ważność tokenu sesji, czyli limit bezczynności (domyślnie `8h`); aktywnemu użytkownikowi token jest odnawiany |
+| `SESSION_MAX_AGE` | twardy limit sesji od zalogowania, którego odnawianie nie przekroczy (domyślnie `7d`; format `3600`, `30m`, `12h`, `7d`) |
 | `COOKIE_SECURE` | `true` dodaje do ciasteczka sesji flagę `Secure` (tylko HTTPS); ustaw za reverse proxy z TLS, domyślnie `false` |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | opcjonalne konto administratora przy pierwszym starcie |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` | serwer poczty; w `.env.example` lokalny Mailpit |
@@ -90,6 +91,8 @@ docs/       schemat bazy i wdrożenie
 ## Bezpieczeństwo sesji
 
 - Po zalogowaniu (lub rejestracji pierwszego konta) backend ustawia ciasteczko `cm_session` z tokenem JWT: `HttpOnly`, `SameSite=Strict`, `Path=/api`, czas życia równy ważności tokenu (`JWT_EXPIRES_IN`), `Secure` przy `COOKIE_SECURE=true`.
+- Odnawianie sesji (sliding session): gdy minie połowa ważności tokenu, najbliższe żądanie API uwierzytelnione ciasteczkiem dostaje w odpowiedzi nowe ciasteczko z tokenem ważnym znów `JWT_EXPIRES_IN`. Aktywny użytkownik nie jest więc wylogowywany w trakcie pracy, a sesja bezczynna dłużej niż `JWT_EXPIRES_IN` wygasa. Frontend nie ma osobnej logiki odświeżania: przeglądarka sama zapisuje ciasteczko z odpowiedzi.
+- Twardy limit: token zawiera czas logowania (`auth_time`), a odnowiony token nigdy nie sięga dalej niż `auth_time + SESSION_MAX_AGE` (domyślnie 7 dni). Potem trzeba zalogować się ponownie. Przy odnowieniu rola i e-mail są brane z bazy, więc zmiana roli trafia do nowego tokenu. Żądania z nagłówkiem `Authorization: Bearer` i wylogowanie nie odnawiają sesji.
 - Token nie wraca w treści odpowiedzi i frontend go nie przechowuje. Skrypt wstrzyknięty na stronę (XSS) nie może go odczytać ani wynieść. Token pozostawiony w `localStorage` przez starszą wersję aplikacji jest usuwany przy starcie.
 - Ochrona CSRF: `SameSite=Strict` oraz wymagany nagłówek `X-Requested-With: XMLHttpRequest` przy żądaniach `POST`, `PUT`, `PATCH` i `DELETE` uwierzytelnianych ciasteczkiem (bez niego 403). Frontend wysyła go zawsze; obca strona nie może go ustawić bez CORS, którego aplikacja nie włącza.
 - Wylogowanie (`POST /api/auth/logout`) usuwa ciasteczko. Token jest bezstanowy, więc skopiowany wcześniej pozostaje ważny do wygaśnięcia.
@@ -128,7 +131,7 @@ docker compose --profile test run --rm --build backend-test    # Jest: jednostko
 docker compose --profile test run --rm --build frontend-test   # Vitest (w tym kontrast kolorów obu motywów)
 ```
 
-Testy integracyjne backendu używają tymczasowej bazy i Mailpit; sprawdzają kody odpowiedzi, atrybuty ciasteczka sesji, ochronę CSRF, wylogowanie, izolację danych między użytkownikami i wysyłkę e-maila.
+Testy integracyjne backendu używają tymczasowej bazy i Mailpit; sprawdzają kody odpowiedzi, atrybuty ciasteczka sesji, odnawianie sesji i jej twardy limit, ochronę CSRF, wylogowanie, izolację danych między użytkownikami i wysyłkę e-maila.
 
 ### Testy w przeglądarce i dane demo
 
@@ -136,14 +139,21 @@ Wymagają działającej aplikacji. `scripts/seed-demo.sh` tworzy konto testowe z
 
 ```bash
 bash scripts/seed-demo.sh
-docker compose --profile e2e run --rm --build e2e   # 25 scenariuszy, w tym sesja w ciasteczku, motywy i axe-core (WCAG 2.2 AA)
+docker compose --profile e2e run --rm --build e2e   # 25 scenariuszy (+ S4, patrz niżej), w tym sesja w ciasteczku, motywy i axe-core (WCAG 2.2 AA)
+```
+
+Scenariusz S4 (odnawianie aktywnej sesji i wygasanie bezczynnej) jest domyślnie pomijany, bo wymaga backendu z krótką sesją. Trwa ok. 1 minuty:
+
+```bash
+docker compose -f docker-compose.yml -f e2e/short-session.override.yml --profile e2e run --rm -e E2E_SESSION_SECONDS=30 e2e npx playwright test -g S4
+docker compose up -d --wait   # przywraca backend z JWT_EXPIRES_IN z .env
 ```
 
 Zrzuty ekranu trafiają do `./e2e/screenshots` (zmienisz to przez `E2E_SCREENSHOTS_DIR`). Dane logowania konta testowego to `DEMO_ADMIN_EMAIL` i `DEMO_ADMIN_PASSWORD`, domyślnie wartości z `.env.example`. Są publiczne, więc seeda nie uruchamiaj na instalacji z prawdziwymi danymi.
 
 ## Ograniczenia
 
-- Brak odświeżania tokenu i jego unieważniania po stronie serwera (wylogowanie usuwa tylko ciasteczko w przeglądarce).
+- Brak unieważniania tokenu po stronie serwera: wylogowanie usuwa tylko ciasteczko w przeglądarce, a skopiowany token działa do wygaśnięcia. Odnawianie sesji wydłuża ten czas (skradzione ciasteczko używane aktywnie działa do `SESSION_MAX_AGE`).
 - Aplikacja serwuje HTTP; dostęp spoza komputera wymaga reverse proxy z TLS.
 - Brak potoku CI.
 - Brak automatycznych kopii zapasowych (ręczna: [docs/deployment](docs/deployment/README.md)).

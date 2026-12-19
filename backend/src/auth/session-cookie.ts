@@ -45,6 +45,14 @@ export function sessionCookieOptions(secure: boolean, maxAgeMs?: number): Cookie
 
 export const isCookieSecure = (value: string | undefined) => (value ?? '').trim().toLowerCase() === 'true';
 
+/** Writes the session JWT into the cookie; its max age follows the token's `exp`. */
+export function setSessionCookie(res: Response, token: string, maxAgeMs: number, secure: boolean) {
+  res.cookie(SESSION_COOKIE, token, sessionCookieOptions(secure, maxAgeMs));
+}
+
+/** True when the request carries an explicit Bearer token (API client); such requests never get a cookie. */
+export const hasBearer = (req: Request) => /^Bearer\s/i.test(req.headers.authorization ?? '');
+
 /**
  * CSRF defence in depth (on top of SameSite=Strict): a state-changing request that would be
  * authenticated by the session cookie must carry `X-Requested-With: XMLHttpRequest`.
@@ -53,7 +61,7 @@ export const isCookieSecure = (value: string | undefined) => (value ?? '').trim(
 export function csrfGuardMiddleware(req: Request, res: Response, next: NextFunction) {
   if (!UNSAFE_METHODS.has(req.method)) return next();
   if (!fromSessionCookie(req)) return next();
-  if (/^Bearer\s/i.test(req.headers.authorization ?? '')) return next();
+  if (hasBearer(req)) return next();
   if (req.headers[CSRF_HEADER] !== CSRF_HEADER_VALUE) {
     // Raw Express middleware runs outside Nest's exception filters, so answer in Nest's error format here.
     const err = new ForbiddenException('Brak nagłówka X-Requested-With (ochrona CSRF)');
