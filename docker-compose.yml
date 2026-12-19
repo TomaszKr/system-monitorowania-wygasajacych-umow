@@ -4,9 +4,19 @@ x-hardening: &hardening
   security_opt: ["no-new-privileges:true"]
   cap_drop: [ALL]
 
+# Log rotation for every service (docker json-file driver). Budget: LOG_MAX_SIZE x LOG_MAX_FILE per service
+# (default 5m x 2 = 10 MB) x 5 long-running services (db, backend, frontend, nginx, mailpit) = 50 MB total.
+# Docker has no max-age option: the size cap bounds disk use, see docs/deployment/README.md.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: ${LOG_MAX_SIZE:-5m}
+    max-file: "${LOG_MAX_FILE:-2}"
+
 services:
   # One-shot: verifies the data location is not exFAT and hands it over to the unprivileged DB user.
   db-init:
+    logging: *logging
     image: alpine:3.20
     user: "0:0"
     volumes:
@@ -27,6 +37,7 @@ services:
     restart: "no"
 
   db:
+    logging: *logging
     image: postgres:17-alpine
     user: "${UID:-1000}:${GID:-1000}"
     restart: unless-stopped
@@ -50,6 +61,7 @@ services:
     security_opt: ["no-new-privileges:true"]
 
   backend:
+    logging: *logging
     build:
       context: ./backend
       target: runtime
@@ -69,6 +81,7 @@ services:
     <<: *hardening
 
   frontend:
+    logging: *logging
     build:
       context: ./frontend
     restart: unless-stopped
@@ -83,6 +96,7 @@ services:
     <<: *hardening
 
   nginx:
+    logging: *logging
     image: nginxinc/nginx-unprivileged:1.27-alpine
     restart: unless-stopped
     ports:
@@ -105,6 +119,7 @@ services:
 
   # Local SMTP sink: nothing leaves the machine. UI: http://127.0.0.1:${MAILPIT_UI_PORT:-8025}
   mailpit:
+    logging: *logging
     profiles: [dev, test]
     image: axllent/mailpit:v1.27
     restart: unless-stopped
@@ -119,6 +134,7 @@ services:
 
   # ---- test profile: throwaway DB on tmpfs (also usable on exFAT); runs unit + e2e tests
   db-test:
+    logging: *logging
     profiles: [test]
     image: postgres:17-alpine
     environment:
@@ -133,6 +149,7 @@ services:
       retries: 15
 
   backend-test:
+    logging: *logging
     profiles: [test]
     build:
       context: ./backend
@@ -156,6 +173,7 @@ services:
         condition: service_healthy
 
   frontend-test:
+    logging: *logging
     profiles: [test]
     build:
       context: ./frontend
@@ -164,6 +182,7 @@ services:
   # ---- e2e profile: Playwright in the Compose network against nginx (needs seeded demo data: bash scripts/seed-demo.sh)
   # Run: docker compose --profile e2e run --rm e2e   (PNG screenshots land in ${E2E_SCREENSHOTS_DIR:-./e2e/screenshots})
   e2e:
+    logging: *logging
     profiles: [e2e]
     build:
       context: ./e2e
