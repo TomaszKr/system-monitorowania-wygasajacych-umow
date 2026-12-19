@@ -1,0 +1,9 @@
+# Compose override for the browser test of session renewal (e2e/tests/session.spec.ts, S4).
+# The default JWT_EXPIRES_IN (8h) cannot be waited out, so the backend runs with a 30 s session.
+# Usage (both files in every command, otherwise `run` recreates the backend without the override):
+#   docker compose -f docker-compose.yml -f e2e/short-session.override.yml --profile e2e run --rm -e E2E_SESSION_SECONDS=30 e2e npx playwright test -g S4
+# Restore the normal backend afterwards:  docker compose up -d --wait
+services:
+  backend:
+    environment:
+      JWT_EXPIRES_IN: 30s

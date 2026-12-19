@@ -13,7 +13,9 @@ Pozostałe usługi są dostępne wyłącznie w sieci Compose.
 
 ## HTTPS i ciasteczko sesji
 
-Sesja to ciasteczko `cm_session` (HttpOnly, SameSite=Strict, Path=/api). Gdy aplikacja jest wystawiona przez reverse proxy z TLS, ustaw w `.env` `COOKIE_SECURE=true` i odtwórz kontener backendu (`docker compose up -d backend`). Przeglądarka będzie wtedy wysyłać ciasteczko wyłącznie po HTTPS. Przy `COOKIE_SECURE=true` i dostępie po zwykłym HTTP logowanie nie zadziała, bo przeglądarka odrzuci ciasteczko (wyjątek: `localhost`). Proxy musi zachować ścieżkę `/api` i przekazywać nagłówki `Cookie` i `X-Requested-With`.
+Sesja to ciasteczko `cm_session` (HttpOnly, SameSite=Strict, Path=/api). Gdy aplikacja jest wystawiona przez reverse proxy z TLS, ustaw w `.env` `COOKIE_SECURE=true` i odtwórz kontener backendu (`docker compose up -d backend`). Przeglądarka będzie wtedy wysyłać ciasteczko wyłącznie po HTTPS. Przy `COOKIE_SECURE=true` i dostępie po zwykłym HTTP logowanie nie zadziała, bo przeglądarka odrzuci ciasteczko (wyjątek: `localhost`). Proxy musi zachować ścieżkę `/api` i przekazywać nagłówki `Cookie` i `X-Requested-With`, a w odpowiedziach `Set-Cookie` (backend odnawia w nim token aktywnej sesji).
+
+Czas sesji ustawiają dwie zmienne w `.env` (po zmianie: `docker compose up -d backend`): `JWT_EXPIRES_IN` (domyślnie `8h`) to limit bezczynności, a `SESSION_MAX_AGE` (domyślnie `7d`) to twardy limit od zalogowania. Nieprawidłowa wartość `SESSION_MAX_AGE` zatrzymuje start backendu z komunikatem w logach.
 
 ## Dane trwałe
 
