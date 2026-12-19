@@ -4,16 +4,20 @@ import { Reflector } from '@nestjs/core';
 import type { Request, Response } from 'express';
 import type { AuthUser } from '../common/decorators';
 import { AuthService } from './auth.service';
-import { fromSessionCookie, hasBearer, isCookieSecure, setSessionCookie } from './session-cookie';
+import { fromSessionCookie, hasBearer, isCookieSecure, setSessionCookie, setSessionExpiresHeader } from './session-cookie';
 
 export const NO_SESSION_RENEWAL = 'noSessionRenewal';
-/** Marks a handler that must never re-issue the session cookie (e.g. logout, which clears it). */
+/**
+ * Marks a handler that must never re-issue the session cookie: logout (clears it) and the
+ * session status check the countdown uses (otherwise the timer itself would keep the session alive).
+ */
 export const NoSessionRenewal = () => SetMetadata(NO_SESSION_RENEWAL, true);
 
 /**
- * Global interceptor (runs after JwtAuthGuard): when the request was authenticated by the
- * `cm_session` cookie and the token is past half of its lifetime, sets a fresh cookie on the response.
- * The browser applies Set-Cookie from XHR responses too, so the SPA needs no refresh logic.
+ * Global interceptor (runs after JwtAuthGuard). For a request authenticated by the `cm_session` cookie:
+ * - sets a fresh cookie (every action restarts the idle clock, see `shouldRenew`), unless @NoSessionRenewal;
+ * - always reports the seconds left in `X-Session-Expires-In`, which drives the countdown in the SPA.
+ * The browser applies Set-Cookie from XHR responses too, so the SPA needs no token handling.
  */
 @Injectable()
 export class SessionRenewalInterceptor implements NestInterceptor {
@@ -24,19 +28,25 @@ export class SessionRenewalInterceptor implements NestInterceptor {
   }
 
   intercept(ctx: ExecutionContext, next: CallHandler) {
-    if (ctx.getType() === 'http') this.renewIfDue(ctx);
+    if (ctx.getType() === 'http') this.handleSession(ctx);
     return next.handle();
   }
 
-  private renewIfDue(ctx: ExecutionContext) {
-    if (this.reflector.getAllAndOverride<boolean>(NO_SESSION_RENEWAL, [ctx.getHandler(), ctx.getClass()])) return;
+  private handleSession(ctx: ExecutionContext) {
     const req = ctx.switchToHttp().getRequest<Request & { user?: AuthUser }>();
     // Only sessions authenticated by the cookie: req.user is set by JwtStrategy (absent on @Public routes),
     // and with a cookie and no Bearer header the cookie is the token that was verified.
     if (!req.user || hasBearer(req)) return;
     const token = fromSessionCookie(req);
     if (!token) return;
-    const session = this.auth.renew(token, req.user);
-    if (session) setSessionCookie(ctx.switchToHttp().getResponse<Response>(), session.accessToken, session.maxAgeMs, this.secureCookie);
+    const res = ctx.switchToHttp().getResponse<Response>();
+    const noRenewal = this.reflector.getAllAndOverride<boolean>(NO_SESSION_RENEWAL, [ctx.getHandler(), ctx.getClass()]);
+    const session = noRenewal ? null : this.auth.renew(token, req.user);
+    if (session) {
+      setSessionCookie(res, session.accessToken, session.maxAgeMs, this.secureCookie);
+      setSessionExpiresHeader(res, session.maxAgeMs / 1000);
+    } else {
+      setSessionExpiresHeader(res, this.auth.expiresInSec(token));
+    }
   }
 }

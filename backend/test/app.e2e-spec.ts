@@ -90,8 +90,8 @@ describe('Contract monitor API (e2e)', () => {
       expect(c).toMatch(/; Path=\/api(;|$)/);
       expect(c).not.toMatch(/; Secure/i); // COOKIE_SECURE not set in tests (plain HTTP)
       const maxAge = Number(/Max-Age=(\d+)/i.exec(c)?.[1]);
-      expect(maxAge).toBeGreaterThan(8 * 3600 - 60);
-      expect(maxAge).toBeLessThanOrEqual(8 * 3600);
+      expect(maxAge).toBeGreaterThan(15 * 60 - 5); // JWT_EXPIRES_IN defaults to 15 min
+      expect(maxAge).toBeLessThanOrEqual(15 * 60);
     });
 
     it('authenticates with the cookie alone and rejects a forged cookie (401)', async () => {
@@ -101,7 +101,8 @@ describe('Contract monitor API (e2e)', () => {
       await http.get('/api/auth/me').expect(401);
     });
 
-    describe('sliding session renewal (JWT_EXPIRES_IN = idle timeout, SESSION_MAX_AGE = hard cap)', () => {
+    describe('sliding session renewal (JWT_EXPIRES_IN = 15 min idle timeout, SESSION_MAX_AGE = hard cap)', () => {
+      const M = 60;
       const H = 3600;
       const now = () => Math.floor(Date.now() / 1000);
       let admin: { id: string; email: string; role: string };
@@ -113,23 +114,40 @@ describe('Contract monitor API (e2e)', () => {
         );
       const claims = (t: string) => app.get(JwtService).decode<{ iat: number; exp: number; auth_time?: number }>(t);
       const maxAge = (c: string) => Number(/Max-Age=(\d+)/i.exec(c)?.[1]);
+      const expiresIn = (r: request.Response) => r.headers['x-session-expires-in'];
 
       beforeAll(async () => {
         admin = (await http.get('/api/auth/me').set(auth(adminToken)).expect(200)).body;
       });
 
-      it('login tokens carry auth_time (login time) and live JWT_EXPIRES_IN (8 h)', () => {
+      it('login tokens carry auth_time (login time) and live JWT_EXPIRES_IN (15 min by default)', () => {
         const c = claims(adminToken);
         expect(c.auth_time).toBe(c.iat);
-        expect(c.exp - c.iat).toBe(8 * H);
+        expect(c.exp - c.iat).toBe(15 * M);
       });
 
-      it('does not touch the cookie of a fresh session', async () => {
-        const r = await http.get('/api/contracts').set('Cookie', `cm_session=${adminToken}`).expect(200);
+      it('login reports the seconds left in X-Session-Expires-In', async () => {
+        const r = await http.post('/api/auth/login').send({ email: 'admin@example.com', password: 'bardzo-tajne-haslo' }).expect(200);
+        expect(Number(expiresIn(r))).toBeGreaterThan(15 * M - 5);
+        expect(Number(expiresIn(r))).toBeLessThanOrEqual(15 * M);
+      });
+
+      it('does not re-issue a token issued a moment ago, but still reports the time left', async () => {
+        const fresh = forge({ iat: now(), lifetime: 15 * M, authTime: now() });
+        const r = await http.get('/api/contracts').set('Cookie', `cm_session=${fresh}`).expect(200);
         expect(setCookie(r)).toBe('');
+        expect(Number(expiresIn(r))).toBeGreaterThan(15 * M - 5);
       });
 
-      it('renews a cookie session past half of its lifetime, keeping auth_time', async () => {
+      it('every action restarts the idle clock: a 3-minute-old token is renewed to the full 15 min', async () => {
+        const old = forge({ iat: now() - 3 * M, lifetime: 15 * M, authTime: now() - 3 * M });
+        const r = await http.get('/api/contracts').set('Cookie', `cm_session=${old}`).expect(200);
+        expect(maxAge(setCookie(r))).toBeGreaterThan(15 * M - 5);
+        expect(Number(expiresIn(r))).toBeGreaterThan(15 * M - 5);
+        expect(claims(sessionToken(r)).exp).toBeGreaterThan(claims(old).exp);
+      });
+
+      it('renews a cookie session issued with the former 8 h lifetime, keeping auth_time', async () => {
         const login = now() - 5 * H;
         const old = forge({ iat: login, lifetime: 8 * H, authTime: login });
         const r = await http.get('/api/auth/me').set('Cookie', `cm_session=${old}`).expect(200);
@@ -137,9 +155,12 @@ describe('Contract monitor API (e2e)', () => {
         expect(c).toMatch(/; HttpOnly/i);
         expect(c).toMatch(/; SameSite=Strict/i);
         expect(c).toMatch(/; Path=\/api(;|$)/);
-        expect(maxAge(c)).toBeGreaterThan(8 * H - 60);
+        expect(maxAge(c)).toBeGreaterThan(15 * M - 5);
+        expect(maxAge(c)).toBeLessThanOrEqual(15 * M);
         const fresh = sessionToken(r);
-        expect(claims(fresh).exp).toBeGreaterThan(claims(old).exp);
+        // Shortened to the current 15 min idle timeout (the old token would have lived 3 more hours).
+        expect(claims(fresh).exp - claims(fresh).iat).toBe(15 * M);
+        expect(claims(fresh).exp).toBeLessThan(claims(old).exp);
         expect(claims(fresh).auth_time).toBe(login);
         // The renewed token works and is itself fresh: no further Set-Cookie.
         const again = await http.get('/api/auth/me').set('Cookie', `cm_session=${fresh}`).expect(200);
@@ -158,15 +179,17 @@ describe('Contract monitor API (e2e)', () => {
       });
 
       it('never extends a session past SESSION_MAX_AGE (default 7 days)', async () => {
-        // Cap 4 h ahead: renewal is cut to the cap instead of +8 h.
-        const nearCap = forge({ iat: now() - 5 * H, lifetime: 8 * H, authTime: now() - 7 * 24 * H + 4 * H });
+        // Cap 5 min ahead, token ends in 3 min: renewal is cut to the cap instead of +15 min.
+        const nearCap = forge({ iat: now() - 12 * M, lifetime: 15 * M, authTime: now() - 7 * 24 * H + 5 * M });
         const r1 = await http.get('/api/auth/me').set('Cookie', `cm_session=${nearCap}`).expect(200);
-        expect(maxAge(setCookie(r1))).toBeLessThanOrEqual(4 * H);
-        expect(maxAge(setCookie(r1))).toBeGreaterThan(4 * H - 60);
-        // Token already ending at the cap: nothing to gain, no Set-Cookie.
-        const atCap = forge({ iat: now() - 5 * H, lifetime: 6 * H, authTime: now() - 7 * 24 * H + H });
+        expect(maxAge(setCookie(r1))).toBeLessThanOrEqual(5 * M);
+        expect(maxAge(setCookie(r1))).toBeGreaterThan(5 * M - 10);
+        expect(Number(expiresIn(r1))).toBeLessThanOrEqual(5 * M);
+        // Token already ending at the cap: nothing to gain, no Set-Cookie; the countdown shows the time to the cap.
+        const atCap = forge({ iat: now() - M, lifetime: 6 * M, authTime: now() - 7 * 24 * H + 5 * M });
         const r2 = await http.get('/api/auth/me').set('Cookie', `cm_session=${atCap}`).expect(200);
         expect(setCookie(r2)).toBe('');
+        expect(Number(expiresIn(r2))).toBeLessThanOrEqual(5 * M);
       });
 
       it('renews tokens issued before auth_time existed, starting the session at their iat', async () => {
@@ -177,13 +200,34 @@ describe('Contract monitor API (e2e)', () => {
 
       it('does not renew Bearer requests, public routes or logout', async () => {
         const old = forge({ iat: now() - 5 * H, lifetime: 8 * H, authTime: now() - 5 * H });
-        expect(setCookie(await http.get('/api/auth/me').set(auth(old)).expect(200))).toBe('');
+        const bearer = await http.get('/api/auth/me').set(auth(old)).expect(200);
+        expect(setCookie(bearer)).toBe('');
+        expect(expiresIn(bearer)).toBeUndefined();
         expect(setCookie(await http.get('/api/auth/me').set(auth(old)).set('Cookie', `cm_session=${old}`).expect(200))).toBe('');
         expect(setCookie(await http.get('/api/auth/status').set('Cookie', `cm_session=${old}`).expect(200))).toBe('');
         const out = await http.post('/api/auth/logout').set('X-Requested-With', 'XMLHttpRequest').set('Cookie', `cm_session=${old}`).expect(204);
         const cookies = ([] as string[]).concat(out.headers['set-cookie'] ?? []).filter((c) => c.startsWith('cm_session='));
         expect(cookies).toHaveLength(1);
         expect(cookies[0]).toMatch(/^cm_session=;/);
+      });
+
+      it('GET /auth/session reports the time left WITHOUT renewing (the countdown must not keep a session alive)', async () => {
+        const old = forge({ iat: now() - 10 * M, lifetime: 15 * M, authTime: now() - 10 * M });
+        const r = await http.get('/api/auth/session').set('Cookie', `cm_session=${old}`).expect(200);
+        expect(setCookie(r)).toBe('');
+        expect(r.body.expiresIn).toBeGreaterThan(5 * M - 5);
+        expect(r.body.expiresIn).toBeLessThanOrEqual(5 * M);
+        expect(String(r.body.expiresIn)).toBe(expiresIn(r));
+        await http.get('/api/auth/session').expect(401);
+      });
+
+      it('POST /auth/refresh ("Odśwież sesję") renews to the full 15 min and needs the CSRF header', async () => {
+        const old = forge({ iat: now() - 10 * M, lifetime: 15 * M, authTime: now() - 10 * M });
+        await http.post('/api/auth/refresh').set('Cookie', `cm_session=${old}`).expect(403);
+        const r = await http.post('/api/auth/refresh').set('Cookie', `cm_session=${old}`).set('X-Requested-With', 'XMLHttpRequest').expect(200);
+        expect(maxAge(setCookie(r))).toBeGreaterThan(15 * M - 5);
+        expect(r.body.expiresIn).toBeGreaterThan(15 * M - 5);
+        await http.post('/api/auth/refresh').set('X-Requested-With', 'XMLHttpRequest').expect(401);
       });
 
       it('rejects an expired cookie (401) without renewing it', async () => {

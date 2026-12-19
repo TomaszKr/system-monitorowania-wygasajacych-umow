@@ -8,6 +8,7 @@ import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { JwtStrategy } from './jwt.strategy';
 import { SessionRenewalInterceptor } from './session-renewal.interceptor';
+import { DEFAULT_IDLE_TIMEOUT } from './session-renewal';
 
 @Module({
   imports: [
@@ -18,7 +19,7 @@ import { SessionRenewalInterceptor } from './session-renewal.interceptor';
       useFactory: (c: ConfigService) => ({
         secret: c.getOrThrow<string>('JWT_SECRET'),
         // Idle timeout of a session: an active user's token is renewed (SessionRenewalInterceptor) up to SESSION_MAX_AGE.
-        signOptions: { expiresIn: (c.get<string>('JWT_EXPIRES_IN') ?? '8h') as any },
+        signOptions: { expiresIn: (c.get<string>('JWT_EXPIRES_IN') || DEFAULT_IDLE_TIMEOUT) as any },
       }),
     }),
   ],
