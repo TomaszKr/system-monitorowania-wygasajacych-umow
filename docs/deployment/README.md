@@ -11,6 +11,10 @@ Uruchomienie opisuje [README](../../README.md#szybki-start).
 
 Pozostałe usługi są dostępne wyłącznie w sieci Compose.
 
+## HTTPS i ciasteczko sesji
+
+Sesja to ciasteczko `cm_session` (HttpOnly, SameSite=Strict, Path=/api). Gdy aplikacja jest wystawiona przez reverse proxy z TLS, ustaw w `.env` `COOKIE_SECURE=true` i odtwórz kontener backendu (`docker compose up -d backend`). Przeglądarka będzie wtedy wysyłać ciasteczko wyłącznie po HTTPS. Przy `COOKIE_SECURE=true` i dostępie po zwykłym HTTP logowanie nie zadziała, bo przeglądarka odrzuci ciasteczko (wyjątek: `localhost`). Proxy musi zachować ścieżkę `/api` i przekazywać nagłówki `Cookie` i `X-Requested-With`.
+
 ## Dane trwałe
 
 Jedyne dane trwałe to baza PostgreSQL. Jej lokalizację wskazuje `PG_DATA_SOURCE` w `.env`:

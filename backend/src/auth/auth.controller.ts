@@ -1,7 +1,10 @@
-import { Body, Controller, Get, HttpCode, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Post, Res } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { IsEmail, IsString, MaxLength, MinLength } from 'class-validator';
+import type { Response } from 'express';
 import { AuthUser, CurrentUser, Public } from '../common/decorators';
-import { AuthService } from './auth.service';
+import { AuthService, Session } from './auth.service';
+import { SESSION_COOKIE, isCookieSecure, sessionCookieOptions } from './session-cookie';
 
 export class RegisterDto {
   @IsEmail() @MaxLength(255) email!: string;
@@ -15,7 +18,17 @@ export class LoginDto {
 
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly auth: AuthService) {}
+  private readonly secureCookie: boolean;
+
+  constructor(private readonly auth: AuthService, config: ConfigService) {
+    this.secureCookie = isCookieSecure(config.get<string>('COOKIE_SECURE'));
+  }
+
+  /** The JWT goes only into the HttpOnly cookie; the body carries the user, never the token. */
+  private startSession(res: Response, s: Session) {
+    res.cookie(SESSION_COOKIE, s.accessToken, sessionCookieOptions(this.secureCookie, s.maxAgeMs));
+    return { user: s.user };
+  }
 
   @Public() @Get('status')
   status() {
@@ -23,13 +36,19 @@ export class AuthController {
   }
 
   @Public() @Post('register')
-  register(@Body() dto: RegisterDto) {
-    return this.auth.register(dto.email, dto.password);
+  async register(@Body() dto: RegisterDto, @Res({ passthrough: true }) res: Response) {
+    return this.startSession(res, await this.auth.register(dto.email, dto.password));
   }
 
   @Public() @Post('login') @HttpCode(200)
-  login(@Body() dto: LoginDto) {
-    return this.auth.login(dto.email, dto.password);
+  async login(@Body() dto: LoginDto, @Res({ passthrough: true }) res: Response) {
+    return this.startSession(res, await this.auth.login(dto.email, dto.password));
+  }
+
+  /** Public on purpose: an expired session must still be able to clear its cookie. */
+  @Public() @Post('logout') @HttpCode(204)
+  logout(@Res({ passthrough: true }) res: Response) {
+    res.clearCookie(SESSION_COOKIE, sessionCookieOptions(this.secureCookie));
   }
 
   @Get('me')

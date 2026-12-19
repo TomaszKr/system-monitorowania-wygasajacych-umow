@@ -1,21 +1,22 @@
 import axios, { AxiosError } from 'axios';
 
-const TOKEN_KEY = 'cm_token';
-
-export const tokenStore = {
-  get: () => localStorage.getItem(TOKEN_KEY),
-  set: (t: string) => localStorage.setItem(TOKEN_KEY, t),
-  clear: () => localStorage.removeItem(TOKEN_KEY),
-};
-
-export const api = axios.create({ baseURL: '/api', timeout: 15000 });
-
-// Attach the JWT to every request.
-api.interceptors.request.use((config) => {
-  const token = tokenStore.get();
-  if (token) config.headers.Authorization = `Bearer ${token}`;
-  return config;
+/* The session JWT lives in an HttpOnly cookie (`cm_session`, Path=/api) set by the backend:
+   JS never reads or stores it, the browser sends it automatically (same origin).
+   X-Requested-With is required by the backend for cookie-authenticated state changes (CSRF). */
+export const api = axios.create({
+  baseURL: '/api',
+  timeout: 15000,
+  headers: { 'X-Requested-With': 'XMLHttpRequest' },
 });
+
+/** Older versions kept the JWT in localStorage; drop any leftover copy. */
+export function removeLegacyToken() {
+  try {
+    localStorage.removeItem('cm_token');
+  } catch {
+    /* storage unavailable: nothing to clean */
+  }
+}
 
 // An expired/invalid token on a private call sends the user back to the login screen.
 api.interceptors.response.use(
@@ -23,7 +24,6 @@ api.interceptors.response.use(
   (error: AxiosError) => {
     const url = error.config?.url ?? '';
     if (error.response?.status === 401 && !url.startsWith('/auth/')) {
-      tokenStore.clear();
       if (location.pathname !== '/login') location.assign('/login');
     }
     return Promise.reject(error);

@@ -1,32 +1,36 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
-import { api, tokenStore } from './api';
+import { api, removeLegacyToken } from './api';
 import type { User } from './types';
 
 interface AuthState {
   user: User | null;
   loading: boolean;
-  signIn: (token: string, user: User) => void;
-  signOut: () => void;
+  signIn: (user: User) => void;
+  signOut: () => Promise<void>;
 }
-const Ctx = createContext<AuthState>({ user: null, loading: true, signIn: () => {}, signOut: () => {} });
+const Ctx = createContext<AuthState>({ user: null, loading: true, signIn: () => {}, signOut: async () => {} });
 export const useAuth = () => useContext(Ctx);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
-  const [loading, setLoading] = useState(!!tokenStore.get());
+  // The session cookie is HttpOnly, so JS cannot tell whether it exists: always ask the server.
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    if (!tokenStore.get()) return;
-    api.get<User>('/auth/me').then((r) => setUser(r.data)).catch(() => tokenStore.clear()).finally(() => setLoading(false));
+    removeLegacyToken();
+    api.get<User>('/auth/me').then((r) => setUser(r.data)).catch(() => setUser(null)).finally(() => setLoading(false));
   }, []);
 
-  const signIn = useCallback((token: string, u: User) => {
-    tokenStore.set(token);
-    setUser(u);
-  }, []);
-  const signOut = useCallback(() => {
-    tokenStore.clear();
-    setUser(null);
+  const signIn = useCallback((u: User) => setUser(u), []);
+  /** Clears the cookie on the server first; otherwise a reload would sign the user straight back in. */
+  const signOut = useCallback(async () => {
+    try {
+      await api.post('/auth/logout');
+    } catch {
+      /* network error: still drop the local state */
+    } finally {
+      setUser(null);
+    }
   }, []);
 
   return <Ctx.Provider value={{ user, loading, signIn, signOut }}>{children}</Ctx.Provider>;

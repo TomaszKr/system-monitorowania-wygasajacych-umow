@@ -16,6 +16,9 @@ describe('Contract monitor API (e2e)', () => {
   let userToken: string;
 
   const auth = (t: string) => ({ Authorization: `Bearer ${t}` });
+  /** The JWT now travels only in the HttpOnly `cm_session` cookie; tests reuse it as a Bearer token too. */
+  const setCookie = (r: request.Response): string => ([] as string[]).concat(r.headers['set-cookie'] ?? []).find((c) => c.startsWith('cm_session=')) ?? '';
+  const sessionToken = (r: request.Response) => setCookie(r).split(';')[0].slice('cm_session='.length);
   const contract = (over: Record<string, unknown> = {}) => ({
     title: 'Umowa serwisowa',
     counterparty: 'ACME Sp. z o.o.',
@@ -50,12 +53,12 @@ describe('Contract monitor API (e2e)', () => {
       await http.post('/api/auth/register').send({ email: 'nie-email', password: 'dlugiehaslo123' }).expect(400);
     });
 
-    it('registers the first user as admin with a JWT (201) and never returns the hash', async () => {
+    it('registers the first user as admin with a session cookie (201) and never returns the hash or the token', async () => {
       const r = await http.post('/api/auth/register').send({ email: 'Admin@Example.com', password: 'bardzo-tajne-haslo' }).expect(201);
-      expect(r.body.accessToken).toEqual(expect.any(String));
       expect(r.body.user).toMatchObject({ email: 'admin@example.com', role: 'admin' });
-      expect(JSON.stringify(r.body)).not.toMatch(/password/i);
-      adminToken = r.body.accessToken;
+      expect(JSON.stringify(r.body)).not.toMatch(/password|token/i);
+      adminToken = sessionToken(r);
+      expect(adminToken.split('.')).toHaveLength(3);
     });
 
     it('closes open registration afterwards (403)', async () => {
@@ -66,7 +69,8 @@ describe('Contract monitor API (e2e)', () => {
 
     it('logs in with correct credentials (200) and refuses wrong ones (401)', async () => {
       const ok = await http.post('/api/auth/login').send({ email: 'admin@example.com', password: 'bardzo-tajne-haslo' }).expect(200);
-      expect(ok.body.accessToken).toEqual(expect.any(String));
+      expect(ok.body).not.toHaveProperty('accessToken');
+      expect(sessionToken(ok)).not.toBe('');
       await http.post('/api/auth/login').send({ email: 'admin@example.com', password: 'zle-haslo-123456' }).expect(401);
       await http.post('/api/auth/login').send({ email: 'brak@example.com', password: 'zle-haslo-123456' }).expect(401);
     });
@@ -77,10 +81,46 @@ describe('Contract monitor API (e2e)', () => {
       await http.get('/api/health').expect(200);
     });
 
+    it('sets the session cookie as HttpOnly, SameSite=Strict, Path=/api with a max age matching the JWT', async () => {
+      const r = await http.post('/api/auth/login').send({ email: 'admin@example.com', password: 'bardzo-tajne-haslo' }).expect(200);
+      const c = setCookie(r);
+      expect(c).toMatch(/; HttpOnly/i);
+      expect(c).toMatch(/; SameSite=Strict/i);
+      expect(c).toMatch(/; Path=\/api(;|$)/);
+      expect(c).not.toMatch(/; Secure/i); // COOKIE_SECURE not set in tests (plain HTTP)
+      const maxAge = Number(/Max-Age=(\d+)/i.exec(c)?.[1]);
+      expect(maxAge).toBeGreaterThan(8 * 3600 - 60);
+      expect(maxAge).toBeLessThanOrEqual(8 * 3600);
+    });
+
+    it('authenticates with the cookie alone and rejects a forged cookie (401)', async () => {
+      const r = await http.get('/api/auth/me').set('Cookie', `cm_session=${adminToken}`).expect(200);
+      expect(r.body).toMatchObject({ email: 'admin@example.com', role: 'admin' });
+      await http.get('/api/auth/me').set('Cookie', 'cm_session=abc.def.ghi').expect(401);
+      await http.get('/api/auth/me').expect(401);
+    });
+
+    it('requires X-Requested-With for cookie-authenticated state changes (CSRF, 403)', async () => {
+      const cookie = `cm_session=${adminToken}`;
+      const body = { enabled: true };
+      await http.put('/api/notifications/settings').set('Cookie', cookie).send(body).expect(403);
+      await http.put('/api/notifications/settings').set('Cookie', cookie).set('X-Requested-With', 'XMLHttpRequest').send(body).expect(200);
+      await http.put('/api/notifications/settings').set(auth(adminToken)).send(body).expect(200);
+    });
+
+    it('logout clears the cookie (204) and works without a session', async () => {
+      const r = await http.post('/api/auth/logout').set('X-Requested-With', 'XMLHttpRequest').set('Cookie', `cm_session=${adminToken}`).expect(204);
+      const c = setCookie(r);
+      expect(c).toMatch(/^cm_session=;/);
+      expect(c).toMatch(/Expires=Thu, 01 Jan 1970/);
+      expect(c).toMatch(/; Path=\/api/);
+      await http.post('/api/auth/logout').expect(204);
+    });
+
     it('lets only an admin create users (201 / 403) and sets up a regular user', async () => {
       await http.post('/api/users').set(auth(adminToken)).send({ email: 'user@example.com', password: 'haslo-uzytkownika', role: 'user' }).expect(201);
       const login = await http.post('/api/auth/login').send({ email: 'user@example.com', password: 'haslo-uzytkownika' }).expect(200);
-      userToken = login.body.accessToken;
+      userToken = sessionToken(login);
       await http.post('/api/users').set(auth(userToken)).send({ email: 'x@example.com', password: 'haslo-uzytkownika', role: 'admin' }).expect(403);
       await http.get('/api/users').set(auth(userToken)).expect(403);
     });
