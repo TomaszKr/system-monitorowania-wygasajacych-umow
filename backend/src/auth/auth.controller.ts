@@ -5,7 +5,7 @@ import type { Response } from 'express';
 import { AuthUser, CurrentUser, Public } from '../common/decorators';
 import { AuthService, Session } from './auth.service';
 import { NoSessionRenewal } from './session-renewal.interceptor';
-import { SESSION_COOKIE, isCookieSecure, sessionCookieOptions, setSessionCookie } from './session-cookie';
+import { SESSION_COOKIE, SESSION_EXPIRES_HEADER, isCookieSecure, sessionCookieOptions, setSessionCookie, setSessionExpiresHeader } from './session-cookie';
 
 export class RegisterDto {
   @IsEmail() @MaxLength(255) email!: string;
@@ -28,7 +28,13 @@ export class AuthController {
   /** The JWT goes only into the HttpOnly cookie; the body carries the user, never the token. */
   private startSession(res: Response, s: Session) {
     setSessionCookie(res, s.accessToken, s.maxAgeMs, this.secureCookie);
+    setSessionExpiresHeader(res, s.maxAgeMs / 1000);
     return { user: s.user };
+  }
+
+  /** Seconds left, as already reported by SessionRenewalInterceptor for this response. */
+  private static expiresIn(res: Response) {
+    return { expiresIn: Number(res.getHeader(SESSION_EXPIRES_HEADER) ?? 0) };
   }
 
   @Public() @Get('status')
@@ -55,5 +61,20 @@ export class AuthController {
   @Get('me')
   me(@CurrentUser() user: AuthUser) {
     return user;
+  }
+
+  /**
+   * Time left in the session WITHOUT extending it: the countdown checks this before signing out,
+   * so another tab's activity is taken into account, while the timer itself never keeps a session alive.
+   */
+  @NoSessionRenewal() @Get('session')
+  session(@Res({ passthrough: true }) res: Response) {
+    return AuthController.expiresIn(res);
+  }
+
+  /** "Odśwież sesję": an explicit action; like any other authenticated request it restarts the idle clock. */
+  @Post('refresh') @HttpCode(200)
+  refresh(@Res({ passthrough: true }) res: Response) {
+    return AuthController.expiresIn(res);
   }
 }

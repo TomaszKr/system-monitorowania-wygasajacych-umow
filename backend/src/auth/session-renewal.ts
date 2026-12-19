@@ -1,12 +1,18 @@
 /**
  * Sliding session renewal (stateless JWT in the `cm_session` cookie).
  *
- * - `JWT_EXPIRES_IN` is the idle timeout: every token lives that long from the moment it is issued.
- * - A cookie-authenticated request made after half of the token's lifetime gets a fresh token,
- *   so an active user is never logged out in the middle of work.
+ * - `JWT_EXPIRES_IN` (default 15 min) is the idle timeout: every token lives that long from the moment it is issued.
+ * - Every cookie-authenticated request (any action in the app) gets a fresh token, so the idle clock
+ *   starts again from zero; renewal is throttled to once per `RENEW_MIN_INTERVAL_SEC`.
  * - `SESSION_MAX_AGE` is the hard cap counted from the login (`auth_time` claim): renewal never
  *   extends a session past it, after that the user must sign in again.
  */
+
+/** Default idle timeout (`JWT_EXPIRES_IN`). */
+export const DEFAULT_IDLE_TIMEOUT = '15m';
+
+/** At most one renewal (Set-Cookie) per this many seconds: a burst of requests after one click reuses the token. */
+export const RENEW_MIN_INTERVAL_SEC = 5;
 
 /** Default hard cap of a session counted from the login. */
 export const DEFAULT_SESSION_MAX_AGE = '7d';
@@ -38,16 +44,26 @@ export const sessionStart = (c: SessionClaims): number | null => c.auth_time ?? 
 export const sessionDeadline = (authTime: number, maxAgeSec: number) => authTime + maxAgeSec;
 
 /**
- * Whether a verified token should be replaced by a fresh one now.
- * Renew only past half of the token's own lifetime (at most one Set-Cookie per half-life)
+ * Whether a verified token should be replaced by a fresh one now (every action restarts the idle clock).
+ * Renew once the token is at least `RENEW_MIN_INTERVAL_SEC` old (half of its lifetime for very short tokens)
  * and only when the new token would actually outlive the current one (not at the hard cap).
+ * `idleSec` is the current JWT_EXPIRES_IN: tokens that live longer than that (issued before it was lowered)
+ * are always replaced, which shortens them.
  */
-export function shouldRenew(c: SessionClaims, nowSec: number, maxAgeSec: number): boolean {
+export function shouldRenew(c: SessionClaims, nowSec: number, maxAgeSec: number, idleSec?: number): boolean {
   const start = sessionStart(c);
   if (c.iat === undefined || c.exp === undefined || start === null) return false;
   const lifetime = c.exp - c.iat;
   if (lifetime <= 0 || nowSec >= c.exp) return false;
-  if (nowSec - c.iat < lifetime / 2) return false;
-  const newExp = Math.min(nowSec + lifetime, sessionDeadline(start, maxAgeSec));
+  if (nowSec - c.iat < Math.min(RENEW_MIN_INTERVAL_SEC, lifetime / 2)) return false;
+  // A token issued under a longer idle timeout (e.g. the former 8 h default) is replaced by a shorter one.
+  if (idleSec !== undefined && lifetime > idleSec) return true;
+  const newExp = Math.min(nowSec + (idleSec ?? lifetime), sessionDeadline(start, maxAgeSec));
   return newExp > c.exp;
+}
+
+/** Whole seconds left until the token expires (0 when already expired or unreadable). */
+export function secondsLeft(c: Pick<SessionClaims, 'exp'> | null, nowSec: number): number {
+  if (!c || c.exp === undefined) return 0;
+  return Math.max(0, c.exp - nowSec);
 }

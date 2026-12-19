@@ -1,4 +1,5 @@
 import axios, { AxiosError } from 'axios';
+import { SESSION_EXPIRES_HEADER, deadlineFromHeader, setSessionDeadline } from './session';
 
 /* The session JWT lives in an HttpOnly cookie (`cm_session`, Path=/api) set by the backend:
    JS never reads or stores it, the browser sends it automatically (same origin).
@@ -18,13 +19,19 @@ export function removeLegacyToken() {
   }
 }
 
-// An expired/invalid token on a private call sends the user back to the login screen.
+// Every authenticated response tells how long the session has left (any API call renews it on the server);
+// an expired/invalid token on a private call sends the user back to the login screen.
 api.interceptors.response.use(
-  (r) => r,
+  (r) => {
+    const deadline = deadlineFromHeader(r.headers?.[SESSION_EXPIRES_HEADER], Date.now());
+    if (deadline !== null) setSessionDeadline(deadline);
+    return r;
+  },
   (error: AxiosError) => {
     const url = error.config?.url ?? '';
     if (error.response?.status === 401 && !url.startsWith('/auth/')) {
-      if (location.pathname !== '/login') location.assign('/login');
+      // The session ran out while the app was not counting (e.g. the computer slept): say so on the login screen.
+      if (location.pathname !== '/login') location.assign('/login?session=expired');
     }
     return Promise.reject(error);
   },

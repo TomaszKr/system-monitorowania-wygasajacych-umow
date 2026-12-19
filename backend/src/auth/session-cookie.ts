@@ -50,6 +50,16 @@ export function setSessionCookie(res: Response, token: string, maxAgeMs: number,
   res.cookie(SESSION_COOKIE, token, sessionCookieOptions(secure, maxAgeMs));
 }
 
+/**
+ * Seconds left in the session, sent on every cookie-authenticated response (and on login).
+ * Relative, not an absolute time, so the SPA countdown does not depend on the client's clock being right.
+ */
+export const SESSION_EXPIRES_HEADER = 'X-Session-Expires-In';
+
+export function setSessionExpiresHeader(res: Response, seconds: number) {
+  res.setHeader(SESSION_EXPIRES_HEADER, String(Math.max(0, Math.floor(seconds))));
+}
+
 /** True when the request carries an explicit Bearer token (API client); such requests never get a cookie. */
 export const hasBearer = (req: Request) => /^Bearer\s/i.test(req.headers.authorization ?? '');
 

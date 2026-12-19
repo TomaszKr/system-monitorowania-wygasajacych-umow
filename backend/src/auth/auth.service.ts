@@ -3,7 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import type { AuthUser } from '../common/decorators';
 import { UsersService } from '../users/users.service';
-import { SessionClaims, parseDurationSeconds, sessionDeadline, sessionStart, shouldRenew } from './session-renewal';
+import { SessionClaims, parseDurationSeconds, secondsLeft, sessionDeadline, sessionStart, shouldRenew } from './session-renewal';
 
 export interface Session {
   accessToken: string;
@@ -18,8 +18,14 @@ export class AuthService implements OnModuleInit {
   /** Hard cap of a session from the login (SESSION_MAX_AGE), validated at startup. */
   private readonly maxSessionSec: number;
 
+  /** Idle timeout (JWT_EXPIRES_IN) in seconds. */
+  private readonly idleSec: number;
+
   constructor(private readonly users: UsersService, private readonly jwt: JwtService, private readonly config: ConfigService) {
     this.maxSessionSec = parseDurationSeconds(config.get<string>('SESSION_MAX_AGE'));
+    // Idle timeout exactly as jsonwebtoken interprets JWT_EXPIRES_IN (any `ms` format): sign a probe token once.
+    const probe = this.jwt.decode<{ iat: number; exp: number }>(this.jwt.sign({ probe: true }));
+    this.idleSec = probe.exp - probe.iat;
   }
 
   /** Optional admin seed from env (ADMIN_EMAIL + ADMIN_PASSWORD), only when there are no users yet. */
@@ -50,14 +56,19 @@ export class AuthService implements OnModuleInit {
   }
 
   /**
-   * Sliding renewal: a fresh token for an already verified one, when past half of its lifetime.
+   * Sliding renewal: a fresh token for an already verified one (every action restarts the idle clock).
    * `user` comes from the DB (JwtStrategy.validate), so a changed role or e-mail lands in the new token.
    * Returns null when no renewal is due (fresh token, hard cap reached, unreadable claims).
    */
   renew(verifiedToken: string, user: AuthUser, now = Date.now()): Session | null {
     const claims = this.jwt.decode<SessionClaims | null>(verifiedToken);
-    if (!claims || !shouldRenew(claims, Math.floor(now / 1000), this.maxSessionSec)) return null;
+    if (!claims || !shouldRenew(claims, Math.floor(now / 1000), this.maxSessionSec, this.idleSec)) return null;
     return this.token(user, sessionStart(claims)!);
+  }
+
+  /** Seconds left in a verified token (the SPA countdown; the cookie itself is HttpOnly). */
+  expiresInSec(verifiedToken: string, now = Date.now()): number {
+    return secondsLeft(this.jwt.decode<SessionClaims | null>(verifiedToken), Math.floor(now / 1000));
   }
 
   /** Open registration is allowed only for the very first account, which becomes the admin. */

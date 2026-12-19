@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
-import { Navigate, useNavigate } from 'react-router-dom';
+import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, errorMessage } from '../api';
 import { useAuth } from '../auth';
 import { ThemeSwitcher } from '../components/ThemeSwitcher';
@@ -10,7 +10,10 @@ import { alertCls, btnPrimary, cardCls, errorCls, fieldA11y, inputCls, labelCls,
 interface Form { email: string; password: string }
 
 export function LoginPage() {
-  const { user, signIn } = useAuth();
+  const { user, signIn, endReason } = useAuth();
+  const [params] = useSearchParams();
+  // Signed out by the idle countdown (auth context) or by a 401 after the session ran out (full reload, query flag).
+  const expired = endReason === 'expired' || params.get('session') === 'expired';
   const nav = useNavigate();
   const [registrationOpen, setRegistrationOpen] = useState(false);
   const [error, setError] = useState('');
@@ -44,6 +47,11 @@ export function LoginPage() {
       <main className="flex flex-1 items-start justify-center pt-8 sm:items-center sm:pt-0">
         <form onSubmit={handleSubmit(onSubmit)} noValidate className={`w-full max-w-sm space-y-4 ${cardCls}`}>
           <h1 className="text-xl font-semibold">{registrationOpen ? 'Utwórz konto administratora' : 'Logowanie'}</h1>
+          {expired && !registrationOpen && (
+            <p role="status" className="rounded-md bg-warning-bg p-3 text-sm text-warning-fg ring-1 ring-warning-ring">
+              Sesja wygasła z powodu braku aktywności. Zaloguj się ponownie.
+            </p>
+          )}
           {registrationOpen && <p className="text-sm text-muted">To pierwsze uruchomienie. Konto utworzone teraz zostanie administratorem.</p>}
           <div>
             <label htmlFor="email" className={labelCls}>E-mail</label>

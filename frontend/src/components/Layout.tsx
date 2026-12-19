@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth';
+import { SessionTimer } from './SessionTimer';
 import { ThemeSwitcher } from './ThemeSwitcher';
 
 const ITEMS: { to: string; label: string; icon: ReactNode }[] = [
@@ -42,12 +43,13 @@ export function Layout() {
               </NavLink>
             ))}
           </nav>
-          <div className="flex items-center gap-2 text-sm">
+          <div className="flex items-center gap-1 text-sm sm:gap-2">
             <span className="hidden text-muted lg:inline">{user?.email}</span>
+            <SessionTimer />
             <ThemeSwitcher />
             <button
               type="button"
-              className="min-h-10 rounded-md border border-field px-3 text-fg hover:bg-surface-2"
+              className="min-h-10 rounded-md border border-field px-2 text-fg hover:bg-surface-2 sm:px-3"
               onClick={async () => { await signOut(); nav('/login'); }}
             >
               Wyloguj
