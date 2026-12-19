@@ -48,7 +48,7 @@ export function Layout() {
             <button
               type="button"
               className="min-h-10 rounded-md border border-field px-3 text-fg hover:bg-surface-2"
-              onClick={() => { signOut(); nav('/login'); }}
+              onClick={async () => { await signOut(); nav('/login'); }}
             >
               Wyloguj
             </button>

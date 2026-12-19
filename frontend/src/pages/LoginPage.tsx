@@ -26,8 +26,9 @@ export function LoginPage() {
   const onSubmit = async (data: Form) => {
     setError('');
     try {
-      const r = await api.post<{ accessToken: string; user: User }>(registrationOpen ? '/auth/register' : '/auth/login', data);
-      signIn(r.data.accessToken, r.data.user);
+      // The backend sets the HttpOnly session cookie; the body carries only the user.
+      const r = await api.post<{ user: User }>(registrationOpen ? '/auth/register' : '/auth/login', data);
+      signIn(r.data.user);
       nav('/dashboard');
     } catch (e) {
       setError(errorMessage(e));

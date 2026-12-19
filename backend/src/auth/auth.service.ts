@@ -4,6 +4,12 @@ import { JwtService } from '@nestjs/jwt';
 import { User } from '../database/entities';
 import { UsersService } from '../users/users.service';
 
+export interface Session {
+  accessToken: string;
+  maxAgeMs: number;
+  user: User;
+}
+
 @Injectable()
 export class AuthService implements OnModuleInit {
   private readonly log = new Logger(AuthService.name);
@@ -20,8 +26,11 @@ export class AuthService implements OnModuleInit {
     this.log.log(`Utworzono konto administratora ${email} z konfiguracji`);
   }
 
-  private token(user: User) {
-    return { accessToken: this.jwt.sign({ sub: user.id, email: user.email, role: user.role }), user };
+  /** Signs a session JWT. `maxAgeMs` follows the token's own `exp`, so the cookie never outlives it. */
+  private token(user: User): Session {
+    const accessToken = this.jwt.sign({ sub: user.id, email: user.email, role: user.role });
+    const { exp } = this.jwt.decode<{ exp: number }>(accessToken);
+    return { accessToken, maxAgeMs: exp * 1000 - Date.now(), user };
   }
 
   /** Open registration is allowed only for the very first account, which becomes the admin. */

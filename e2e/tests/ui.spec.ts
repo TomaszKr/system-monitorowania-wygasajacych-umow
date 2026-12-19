@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Browser, type Page } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Browser, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -19,23 +19,27 @@ const shot = (page: Page, name: string, fullPage = true) =>
 
 test.describe.configure({ mode: 'serial' });
 
-let token = '';
+// The session is an HttpOnly cookie: log in once through the API and reuse its cookie jar.
+let session: Awaited<ReturnType<APIRequestContext['storageState']>> = { cookies: [], origins: [] };
 test.beforeAll(async ({ request }) => {
   expect(PASSWORD, 'DEMO_ADMIN_PASSWORD musi być ustawione').not.toBe('');
   const r = await request.post('/api/auth/login', { data: { email: EMAIL, password: PASSWORD } });
   expect(r.ok(), `logowanie API: ${r.status()}`).toBeTruthy();
-  token = (await r.json()).accessToken;
+  session = await request.storageState();
+  expect(session.cookies.map((c) => c.name)).toContain('cm_session');
 });
 
 type Scheme = 'light' | 'dark';
 async function open(browser: Browser, opts: { scheme: Scheme; viewport: { width: number; height: number }; auth?: boolean; storedTheme?: string }) {
   const mobile = opts.viewport.width < 768;
-  const ctx = await browser.newContext({ colorScheme: opts.scheme, viewport: opts.viewport, isMobile: mobile, hasTouch: mobile, locale: 'pl-PL' });
-  await ctx.addInitScript(([t, theme]) => {
-    if (t && !sessionStorage.getItem('e2e-init')) localStorage.setItem('cm_token', t);
+  const ctx = await browser.newContext({
+    colorScheme: opts.scheme, viewport: opts.viewport, isMobile: mobile, hasTouch: mobile, locale: 'pl-PL',
+    storageState: opts.auth === false ? undefined : session,
+  });
+  await ctx.addInitScript((theme) => {
     if (theme && !sessionStorage.getItem('e2e-init')) localStorage.setItem('theme', theme);
     sessionStorage.setItem('e2e-init', '1'); // only seed once, so reloads keep what the app stored
-  }, [opts.auth === false ? '' : token, opts.storedTheme ?? ''] as const);
+  }, opts.storedTheme ?? '');
   return { ctx, page: await ctx.newPage() };
 }
 

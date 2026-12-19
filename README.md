@@ -8,6 +8,7 @@ Aplikacja webowa do pilnowania terminów ważności umów. Przechowuje rejestr u
 - Statusy według liczby dni do końca: aktywna (ponad 30), ostrzeżenie (do 30), krytyczna (do 7), po terminie.
 - Powiadomienia e-mail z konfigurowalnymi progami i listą odbiorców, bez duplikatów.
 - Konta z rolami `admin` i `user`; użytkownik widzi własne umowy, administrator wszystkie.
+- Sesja w ciasteczku HttpOnly: token JWT nie jest dostępny dla JavaScriptu ani zapisywany w `localStorage` (szczegóły: [Bezpieczeństwo sesji](#bezpieczeństwo-sesji)).
 - Interfejs mobile-first (na telefonie dolny pasek nawigacji i karty zamiast tabeli), motyw jasny, ciemny lub systemowy, sprawdzany pod kątem WCAG 2.2 AA ([docs/accessibility.md](docs/accessibility.md)).
 
 ## Wymagania
@@ -45,6 +46,7 @@ Zmienne w pliku `.env` (wzór z komentarzami: [.env.example](.env.example)):
 | `HTTP_BIND`, `HTTP_PORT` | adres i port aplikacji (domyślnie `127.0.0.1:8090`) |
 | `MAILPIT_UI_PORT` | port podglądu e-maili (domyślnie 8025) |
 | `JWT_EXPIRES_IN` | czas ważności sesji (domyślnie `8h`) |
+| `COOKIE_SECURE` | `true` dodaje do ciasteczka sesji flagę `Secure` (tylko HTTPS); ustaw za reverse proxy z TLS, domyślnie `false` |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | opcjonalne konto administratora przy pierwszym starcie |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` | serwer poczty; w `.env.example` lokalny Mailpit |
 | `TZ`, `CRON_SCHEDULE` | strefa czasowa i harmonogram sprawdzania umów |
@@ -57,7 +59,7 @@ Mailpit działa tylko w profilach `dev` i `test`. Bez nich ustaw własny serwer 
 |---|---|---|
 | `nginx` | nginx-unprivileged 1.27 | jedyny punkt wejścia do aplikacji, nagłówki bezpieczeństwa, limit prób logowania, `/api` → backend, `/` → frontend |
 | `frontend` | React 19, TypeScript, Vite, Tailwind 4, React Router, Axios, React Hook Form | SPA: logowanie, dashboard, umowy, ustawienia |
-| `backend` | NestJS 11, TypeORM, Passport JWT, bcrypt, Nodemailer, `@nestjs/schedule` | API `/api/*`, cron powiadomień |
+| `backend` | NestJS 11, TypeORM, Passport JWT, bcrypt, Nodemailer, `@nestjs/schedule` | API `/api/*`, sesja w ciasteczku HttpOnly, cron powiadomień |
 | `db` | PostgreSQL 17 (alpine) | dane; niedostępna z zewnątrz |
 | `db-init` | Alpine | jednorazowo przed startem bazy: sprawdza i przygotowuje katalog danych |
 | `mailpit` (profile `dev`, `test`) | Mailpit 1.27 | lokalny odbiornik SMTP, wiadomości nie opuszczają komputera |
@@ -85,16 +87,32 @@ docs/       schemat bazy i wdrożenie
 - Odbiorcy: adresy z ustawień właściciela umowy (domyślnie jego e-mail) oraz e-mail osoby odpowiedzialnej za umowę.
 - Ręczne uruchomienie (admin): `POST /api/notifications/run`.
 
+## Bezpieczeństwo sesji
+
+- Po zalogowaniu (lub rejestracji pierwszego konta) backend ustawia ciasteczko `cm_session` z tokenem JWT: `HttpOnly`, `SameSite=Strict`, `Path=/api`, czas życia równy ważności tokenu (`JWT_EXPIRES_IN`), `Secure` przy `COOKIE_SECURE=true`.
+- Token nie wraca w treści odpowiedzi i frontend go nie przechowuje. Skrypt wstrzyknięty na stronę (XSS) nie może go odczytać ani wynieść. Token pozostawiony w `localStorage` przez starszą wersję aplikacji jest usuwany przy starcie.
+- Ochrona CSRF: `SameSite=Strict` oraz wymagany nagłówek `X-Requested-With: XMLHttpRequest` przy żądaniach `POST`, `PUT`, `PATCH` i `DELETE` uwierzytelnianych ciasteczkiem (bez niego 403). Frontend wysyła go zawsze; obca strona nie może go ustawić bez CORS, którego aplikacja nie włącza.
+- Wylogowanie (`POST /api/auth/logout`) usuwa ciasteczko. Token jest bezstanowy, więc skopiowany wcześniej pozostaje ważny do wygaśnięcia.
+- Po aktualizacji z wersji przechowującej token w `localStorage` każdy użytkownik musi zalogować się raz ponownie.
+
 ## API
 
-Endpointy `health`, `auth/status`, `auth/register` i `auth/login` są publiczne; pozostałe wymagają nagłówka `Authorization: Bearer <token>`.
+Endpointy `health`, `auth/status`, `auth/register`, `auth/login` i `auth/logout` są publiczne; pozostałe wymagają sesji. Przeglądarka przesyła ją w ciasteczku `cm_session`. Klienci API (np. skrypty) mogą zamiast tego wysłać ten sam token w nagłówku `Authorization: Bearer <token>`, odczytany z nagłówka `Set-Cookie` odpowiedzi logowania. Żądania z nagłówkiem `Authorization` nie wymagają `X-Requested-With`.
+
+```bash
+curl -c sesja.txt -H 'Content-Type: application/json' -d '{"email":"...","password":"..."}' http://127.0.0.1:8090/api/auth/login
+curl -b sesja.txt http://127.0.0.1:8090/api/contracts
+# zmiany danych z ciasteczkiem wymagają nagłówka CSRF:
+curl -b sesja.txt -X PUT -H 'X-Requested-With: XMLHttpRequest' -H 'Content-Type: application/json' -d '{"enabled":true}' http://127.0.0.1:8090/api/notifications/settings
+```
 
 | Endpoint | Opis |
 |---|---|
 | `GET /api/health` | stan aplikacji i bazy |
 | `GET /api/auth/status` | czy otwarta jest rejestracja pierwszego konta |
-| `POST /api/auth/register` | utworzenie pierwszego konta |
-| `POST /api/auth/login` | logowanie, zwraca token |
+| `POST /api/auth/register` | utworzenie pierwszego konta (też ustawia ciasteczko sesji) |
+| `POST /api/auth/login` | logowanie: ustawia ciasteczko sesji, zwraca `{ user }` |
+| `POST /api/auth/logout` | wylogowanie: usuwa ciasteczko sesji (204) |
 | `GET /api/auth/me` | zalogowany użytkownik |
 | `GET`, `POST /api/contracts` | lista (filtry `q`, `status` = `active`, `warning`, `critical` lub `expired`, `expiringInDays`) i dodawanie |
 | `GET`, `PATCH`, `DELETE /api/contracts/:id` | szczegóły, edycja, usunięcie |
@@ -110,7 +128,7 @@ docker compose --profile test run --rm --build backend-test    # Jest: jednostko
 docker compose --profile test run --rm --build frontend-test   # Vitest (w tym kontrast kolorów obu motywów)
 ```
 
-Testy integracyjne backendu używają tymczasowej bazy i Mailpit; sprawdzają kody odpowiedzi, izolację danych między użytkownikami i wysyłkę e-maila.
+Testy integracyjne backendu używają tymczasowej bazy i Mailpit; sprawdzają kody odpowiedzi, atrybuty ciasteczka sesji, ochronę CSRF, wylogowanie, izolację danych między użytkownikami i wysyłkę e-maila.
 
 ### Testy w przeglądarce i dane demo
 
@@ -118,15 +136,14 @@ Wymagają działającej aplikacji. `scripts/seed-demo.sh` tworzy konto testowe z
 
 ```bash
 bash scripts/seed-demo.sh
-docker compose --profile e2e run --rm --build e2e   # 22 scenariusze, w tym motywy i axe-core (WCAG 2.2 AA)
+docker compose --profile e2e run --rm --build e2e   # 25 scenariuszy, w tym sesja w ciasteczku, motywy i axe-core (WCAG 2.2 AA)
 ```
 
 Zrzuty ekranu trafiają do `./e2e/screenshots` (zmienisz to przez `E2E_SCREENSHOTS_DIR`). Dane logowania konta testowego to `DEMO_ADMIN_EMAIL` i `DEMO_ADMIN_PASSWORD`, domyślnie wartości z `.env.example`. Są publiczne, więc seeda nie uruchamiaj na instalacji z prawdziwymi danymi.
 
 ## Ograniczenia
 
-- Token JWT jest przechowywany w `localStorage` (ryzyko ogranicza CSP ustawione w nginx).
-- Brak odświeżania tokenu.
+- Brak odświeżania tokenu i jego unieważniania po stronie serwera (wylogowanie usuwa tylko ciasteczko w przeglądarce).
 - Aplikacja serwuje HTTP; dostęp spoza komputera wymaga reverse proxy z TLS.
 - Brak potoku CI.
 - Brak automatycznych kopii zapasowych (ręczna: [docs/deployment](docs/deployment/README.md)).
