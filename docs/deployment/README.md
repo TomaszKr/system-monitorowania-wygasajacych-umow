@@ -28,6 +28,12 @@ Gdy zmienna nie jest ustawiona, `docker-compose.yml` używa katalogu poza repozy
 
 Zmiana `PG_DATA_SOURCE` w działającej instalacji **nie przenosi danych**: baza w nowym miejscu będzie pusta. Najpierw zrób kopię zapasową.
 
+## Logi
+
+Logi kontenerów (`docker compose logs`) są rotowane przez sterownik `json-file` (blok `x-logging` w `docker-compose.yml`). Każda usługa trzyma najwyżej `LOG_MAX_FILE` plików po `LOG_MAX_SIZE` (domyślnie 2 x 5 MB = 10 MB). Pięć usług działających stale (`db`, `backend`, `frontend`, `nginx`, `mailpit`) daje łącznie ok. 50 MB. Wartości zmienisz w `.env`; zmiana działa po odtworzeniu kontenerów (`docker compose up -d`).
+
+Ograniczenie: Docker nie ma limitu wieku logów, więc limit „7 dni" nie jest egzekwowany wprost. Rozmiar jest ograniczony zawsze, a przy typowym, niewielkim ruchu 10 MB na usługę starcza zwykle na wiele dni. Przy bardzo gadatliwej usłudze starsze wpisy znikną wcześniej niż po 7 dniach.
+
 ## Kopia zapasowa i odtworzenie
 
 Kopia (przy działającej bazie):
