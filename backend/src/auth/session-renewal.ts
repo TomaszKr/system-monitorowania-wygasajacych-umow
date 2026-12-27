@@ -22,6 +22,8 @@ export interface SessionClaims {
   exp?: number;
   /** Login time (seconds, OIDC name). Missing in tokens issued before renewal existed: `iat` is used then. */
   auth_time?: number;
+  /** Version of the second factor passed at login (`users.mfa_enabled_at` in ms); absent without 2FA. */
+  mfa?: number;
 }
 
 const UNIT_SECONDS: Record<string, number> = { s: 1, m: 60, h: 3600, d: 86400 };

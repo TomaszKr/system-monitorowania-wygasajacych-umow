@@ -1,11 +1,12 @@
 # Schemat bazy danych (ERD)
 
-Źródło prawdy: `backend/src/migrations/1734000000000-InitialSchema.ts`.
+Źródło prawdy: migracje w `backend/src/migrations/`.
 
 ```mermaid
 erDiagram
     users ||--o{ contracts : "owner_id"
     users ||--|| notification_settings : "user_id"
+    users ||--o| user_mfa : "user_id"
     contracts ||--o{ notification_logs : "contract_id"
     users ||--o{ audit_logs : "user_id (SET NULL)"
 
@@ -14,7 +15,22 @@ erDiagram
         varchar email UK
         varchar password_hash
         varchar role "admin|user"
+        boolean mfa_required "domyslnie true"
+        varchar mfa_method "totp|email|NULL"
+        timestamptz mfa_enabled_at
         timestamptz created_at
+    }
+    user_mfa {
+        uuid user_id PK,FK
+        text totp_secret "AES-256-GCM"
+        int totp_last_step
+        varchar pending_method "totp|email|NULL"
+        text pending_secret "AES-256-GCM"
+        varchar email_code_hash
+        timestamptz email_code_sent_at
+        text_array recovery_codes "SHA-256"
+        int failed_attempts
+        timestamptz locked_until
     }
     contracts {
         uuid id PK

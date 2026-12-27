@@ -32,6 +32,14 @@ export function readCookie(header: string | undefined, name: string): string | n
 /** passport-jwt extractor: the session cookie. */
 export const fromSessionCookie = (req: Request): string | null => readCookie(req.headers?.cookie, SESSION_COOKIE);
 
+/**
+ * Short-lived cookie between the two login steps: proves the password was correct, is not a session.
+ * Sent only to the 2FA endpoints.
+ */
+export const CHALLENGE_COOKIE = 'cm_mfa';
+export const CHALLENGE_COOKIE_PATH = '/api/auth/2fa';
+export const fromChallengeCookie = (req: Request): string | null => readCookie(req.headers?.cookie, CHALLENGE_COOKIE);
+
 /** `Secure` only when the app is served over HTTPS (COOKIE_SECURE=true); plain-HTTP setups would drop the cookie. */
 export function sessionCookieOptions(secure: boolean, maxAgeMs?: number): CookieOptions {
   return {
@@ -50,6 +58,16 @@ export function setSessionCookie(res: Response, token: string, maxAgeMs: number,
   res.cookie(SESSION_COOKIE, token, sessionCookieOptions(secure, maxAgeMs));
 }
 
+const challengeCookieOptions = (secure: boolean, maxAgeMs?: number): CookieOptions => ({ ...sessionCookieOptions(secure, maxAgeMs), path: CHALLENGE_COOKIE_PATH });
+
+export function setChallengeCookie(res: Response, token: string, maxAgeMs: number, secure: boolean) {
+  res.cookie(CHALLENGE_COOKIE, token, challengeCookieOptions(secure, maxAgeMs));
+}
+
+export function clearChallengeCookie(res: Response, secure: boolean) {
+  res.clearCookie(CHALLENGE_COOKIE, challengeCookieOptions(secure));
+}
+
 /**
  * Seconds left in the session, sent on every cookie-authenticated response (and on login).
  * Relative, not an absolute time, so the SPA countdown does not depend on the client's clock being right.
@@ -65,12 +83,12 @@ export const hasBearer = (req: Request) => /^Bearer\s/i.test(req.headers.authori
 
 /**
  * CSRF defence in depth (on top of SameSite=Strict): a state-changing request that would be
- * authenticated by the session cookie must carry `X-Requested-With: XMLHttpRequest`.
+ * authenticated by the session cookie (or the 2FA challenge cookie) must carry `X-Requested-With: XMLHttpRequest`.
  * Requests with an explicit Bearer token (API clients) or without the cookie are not affected.
  */
 export function csrfGuardMiddleware(req: Request, res: Response, next: NextFunction) {
   if (!UNSAFE_METHODS.has(req.method)) return next();
-  if (!fromSessionCookie(req)) return next();
+  if (!fromSessionCookie(req) && !fromChallengeCookie(req)) return next();
   if (hasBearer(req)) return next();
   if (req.headers[CSRF_HEADER] !== CSRF_HEADER_VALUE) {
     // Raw Express middleware runs outside Nest's exception filters, so answer in Nest's error format here.

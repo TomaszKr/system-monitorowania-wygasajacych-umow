@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Idempotent demo seed: test admin account + demo contracts (5/20/60 days, one expired).
-# Touches ONLY the demo account and its contracts titled "[DEMO] ..."; other data is left alone.
+# Idempotent demo seed: test admin (2FA not required) + demo contracts (5/20/60 days, one expired)
+# and a test user who must choose a 2FA method at login. Both get the same password and their 2FA is reset.
+# Touches ONLY the demo accounts and contracts titled "[DEMO] ..."; other data is left alone.
 # Usage (from the project root, with the stack running):  bash scripts/seed-demo.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -11,11 +12,13 @@ DEMO_ADMIN_EMAIL="${DEMO_ADMIN_EMAIL:-$(get DEMO_ADMIN_EMAIL .env)}"
 DEMO_ADMIN_PASSWORD="${DEMO_ADMIN_PASSWORD:-$(get DEMO_ADMIN_PASSWORD .env)}"
 DEMO_ADMIN_EMAIL="${DEMO_ADMIN_EMAIL:-$(get DEMO_ADMIN_EMAIL .env.example)}"
 DEMO_ADMIN_PASSWORD="${DEMO_ADMIN_PASSWORD:-$(get DEMO_ADMIN_PASSWORD .env.example)}"
+DEMO_USER_EMAIL="${DEMO_USER_EMAIL:-$(get DEMO_USER_EMAIL .env)}"
+DEMO_USER_EMAIL="${DEMO_USER_EMAIL:-$(get DEMO_USER_EMAIL .env.example)}"
 DB_USER="${DB_USER:-$(get DB_USER .env)}"; DB_USER="${DB_USER:-user}"
 DB_NAME="${DB_NAME:-$(get DB_NAME .env)}"; DB_NAME="${DB_NAME:-contracts_db}"
 TZ_NAME="${TZ:-$(get TZ .env)}"; TZ_NAME="${TZ_NAME:-Europe/Warsaw}"
 
-[ -n "$DEMO_ADMIN_EMAIL" ] && [ -n "$DEMO_ADMIN_PASSWORD" ] || { echo "Brak DEMO_ADMIN_EMAIL/DEMO_ADMIN_PASSWORD (.env.example)"; exit 1; }
+[ -n "$DEMO_ADMIN_EMAIL" ] && [ -n "$DEMO_ADMIN_PASSWORD" ] && [ -n "$DEMO_USER_EMAIL" ] || { echo "Brak DEMO_ADMIN_EMAIL/DEMO_ADMIN_PASSWORD/DEMO_USER_EMAIL (.env.example)"; exit 1; }
 
 # Hash with the same library/cost as the backend (bcrypt, 12 rounds); password passed via env, not argv.
 HASH="$(docker compose exec -T -e DEMO_PW="$DEMO_ADMIN_PASSWORD" backend \
@@ -23,12 +26,15 @@ HASH="$(docker compose exec -T -e DEMO_PW="$DEMO_ADMIN_PASSWORD" backend \
 [ -n "$HASH" ] || { echo "Nie udalo sie wygenerowac hasha (czy backend dziala?)"; exit 1; }
 
 docker compose exec -T db psql -v ON_ERROR_STOP=1 -U "$DB_USER" -d "$DB_NAME" \
-  -v email="$DEMO_ADMIN_EMAIL" -v hash="$HASH" -v tz="$TZ_NAME" <<'SQL'
+  -v email="$DEMO_ADMIN_EMAIL" -v user_email="$DEMO_USER_EMAIL" -v hash="$HASH" -v tz="$TZ_NAME" <<'SQL'
 BEGIN;
-INSERT INTO users (email, password_hash, role) VALUES (lower(:'email'), :'hash', 'admin')
-  ON CONFLICT (email) DO UPDATE SET password_hash = EXCLUDED.password_hash, role = 'admin';
+INSERT INTO users (email, password_hash, role, mfa_required)
+  VALUES (lower(:'email'), :'hash', 'admin', false), (lower(:'user_email'), :'hash', 'user', true)
+  ON CONFLICT (email) DO UPDATE SET password_hash = EXCLUDED.password_hash, role = EXCLUDED.role,
+    mfa_required = EXCLUDED.mfa_required, mfa_method = NULL, mfa_enabled_at = NULL;
+DELETE FROM user_mfa WHERE user_id IN (SELECT id FROM users WHERE email IN (lower(:'email'), lower(:'user_email')));
 INSERT INTO notification_settings (user_id)
-  SELECT id FROM users WHERE email = lower(:'email') ON CONFLICT (user_id) DO NOTHING;
+  SELECT id FROM users WHERE email IN (lower(:'email'), lower(:'user_email')) ON CONFLICT (user_id) DO NOTHING;
 DELETE FROM contracts WHERE (title LIKE '[DEMO]%' OR title LIKE 'E2E %')
   AND owner_id = (SELECT id FROM users WHERE email = lower(:'email'));
 WITH t AS (SELECT (now() AT TIME ZONE :'tz')::date AS today),
@@ -45,4 +51,4 @@ COMMIT;
 SELECT c.title, c.end_date, (c.end_date - (now() AT TIME ZONE :'tz')::date) AS days_left
 FROM contracts c WHERE c.title LIKE '[DEMO]%' ORDER BY c.end_date;
 SQL
-echo "Seed gotowy. Konto testowe: $DEMO_ADMIN_EMAIL (hasło w .env.example: DEMO_ADMIN_PASSWORD)"
+echo "Seed gotowy. Konta testowe: $DEMO_ADMIN_EMAIL (administrator), $DEMO_USER_EMAIL (wymagane 2FA) (hasło w .env.example: DEMO_ADMIN_PASSWORD)"

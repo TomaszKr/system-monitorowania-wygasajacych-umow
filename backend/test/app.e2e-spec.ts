@@ -60,6 +60,8 @@ describe('Contract monitor API (e2e)', () => {
       expect(JSON.stringify(r.body)).not.toMatch(/password|token/i);
       adminToken = sessionToken(r);
       expect(adminToken.split('.')).toHaveLength(3);
+      // These suites cover the rest of the API; the 2FA requirement has its own file (mfa.e2e-spec.ts).
+      await app.get(DataSource).query('UPDATE users SET mfa_required = false');
     });
 
     it('closes open registration afterwards (403)', async () => {
@@ -255,7 +257,7 @@ describe('Contract monitor API (e2e)', () => {
     });
 
     it('lets only an admin create users (201 / 403) and sets up a regular user', async () => {
-      await http.post('/api/users').set(auth(adminToken)).send({ email: 'user@example.com', password: 'haslo-uzytkownika', role: 'user' }).expect(201);
+      await http.post('/api/users').set(auth(adminToken)).send({ email: 'user@example.com', password: 'haslo-uzytkownika', role: 'user', mfaRequired: false }).expect(201);
       const login = await http.post('/api/auth/login').send({ email: 'user@example.com', password: 'haslo-uzytkownika' }).expect(200);
       userToken = sessionToken(login);
       await http.post('/api/users').set(auth(userToken)).send({ email: 'x@example.com', password: 'haslo-uzytkownika', role: 'admin' }).expect(403);

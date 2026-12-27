@@ -192,6 +192,8 @@ services:
       BASE_URL: http://nginx:8080
       DEMO_ADMIN_EMAIL: ${DEMO_ADMIN_EMAIL:-demo-admin@example.test}
       DEMO_ADMIN_PASSWORD: ${DEMO_ADMIN_PASSWORD:-Demo-Test-Haslo-2026}
+      DEMO_USER_EMAIL: ${DEMO_USER_EMAIL:-demo-user@example.test}
+      MAILPIT_API: http://mailpit:8025 # 2FA codes sent by e-mail (needs the dev profile)
       SCREENSHOTS_DIR: /screenshots
       HOME: /tmp
     volumes:

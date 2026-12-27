@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
+import { Link } from 'react-router-dom';
 import { api, errorMessage } from '../api';
 import { useAuth } from '../auth';
+import { SecuritySection } from '../components/SecuritySection';
 import { EMAIL_RE, parseEmails, parseThresholds } from '../format';
 import { useToast } from '../toast';
 import type { NotificationSettings } from '../types';
-import { btnPrimary, cardCls, errorCls, fieldA11y, inputCls, labelCls, useDocumentTitle } from '../ui';
+import { btnPrimary, btnSecondary, cardCls, errorCls, fieldA11y, inputCls, labelCls, useDocumentTitle } from '../ui';
 
 interface Form { recipients: string; thresholds: string; enabled: boolean }
-interface UserForm { email: string; password: string; role: 'user' | 'admin' }
 const input = inputCls;
 
 function NotificationForm() {
@@ -50,45 +51,6 @@ function NotificationForm() {
   );
 }
 
-function CreateUserForm() {
-  const toast = useToast();
-  const { register, handleSubmit, reset, formState: { errors, isSubmitting } } = useForm<UserForm>({ defaultValues: { role: 'user' } });
-  const onSubmit = async (f: UserForm) => {
-    try {
-      await api.post('/users', f);
-      toast('success', `Dodano użytkownika ${f.email}`);
-      reset({ email: '', password: '', role: 'user' });
-    } catch (e) {
-      toast('error', errorMessage(e));
-    }
-  };
-  return (
-    <form onSubmit={handleSubmit(onSubmit)} noValidate className={`space-y-4 ${cardCls}`}>
-      <h2 className="text-lg font-semibold">Nowy użytkownik (administrator)</h2>
-      <div className="grid gap-4 sm:grid-cols-3">
-        <div>
-          <label htmlFor="u-email" className={labelCls}>E-mail</label>
-          <input id="u-email" type="email" {...fieldA11y('u-email', !!errors.email, true)} className={input} {...register('email', { required: 'Podaj adres e-mail', pattern: { value: EMAIL_RE, message: 'Nieprawidłowy adres e-mail' } })} />
-          {errors.email && <p id="u-email-err" role="alert" className={errorCls}>{errors.email.message}</p>}
-        </div>
-        <div>
-          <label htmlFor="u-password" className={labelCls}>Hasło (min. 10 znaków)</label>
-          <input id="u-password" type="password" {...fieldA11y('u-password', !!errors.password, true)} autoComplete="new-password" className={input} {...register('password', { required: 'Podaj hasło', minLength: { value: 10, message: 'Co najmniej 10 znaków' } })} />
-          {errors.password && <p id="u-password-err" role="alert" className={errorCls}>{errors.password.message}</p>}
-        </div>
-        <div>
-          <label htmlFor="u-role" className={labelCls}>Rola</label>
-          <select id="u-role" className={input} {...register('role')}>
-            <option value="user">Użytkownik</option>
-            <option value="admin">Administrator</option>
-          </select>
-        </div>
-      </div>
-      <button disabled={isSubmitting} className={`w-full sm:w-auto ${btnPrimary}`}>Dodaj użytkownika</button>
-    </form>
-  );
-}
-
 export function SettingsPage() {
   const { user } = useAuth();
   useDocumentTitle('Ustawienia');
@@ -98,7 +60,14 @@ export function SettingsPage() {
     <div className="mx-auto max-w-3xl space-y-6">
       <h1 className="text-2xl font-semibold">Ustawienia</h1>
       {ready && <NotificationForm />}
-      {user?.role === 'admin' && <CreateUserForm />}
+      <SecuritySection />
+      {user?.role === 'admin' && (
+        <section aria-labelledby="users-heading" className={`space-y-4 ${cardCls}`}>
+          <h2 id="users-heading" className="text-lg font-semibold">Użytkownicy</h2>
+          <p className="text-sm">Dodawanie kont i wymóg logowania dwuetapowego dla poszczególnych osób.</p>
+          <Link to="/users" className={btnSecondary}>Zarządzaj użytkownikami</Link>
+        </section>
+      )}
     </div>
   );
 }
