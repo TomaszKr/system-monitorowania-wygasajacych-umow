@@ -6,7 +6,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { join } from 'path';
 import { AuthModule } from './auth/auth.module';
 import { CommonModule } from './common/common.module';
-import { JwtAuthGuard, RolesGuard } from './common/guards';
+import { JwtAuthGuard, MfaSetupGuard, RolesGuard } from './common/guards';
 import { ContractsModule } from './contracts/contracts.module';
 import { ENTITIES } from './database/entities';
 import { HealthController } from './health/health.controller';
@@ -43,6 +43,7 @@ import { UsersModule } from './users/users.module';
   controllers: [HealthController],
   providers: [
     { provide: APP_GUARD, useClass: JwtAuthGuard },
+    { provide: APP_GUARD, useClass: MfaSetupGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
   ],
 })

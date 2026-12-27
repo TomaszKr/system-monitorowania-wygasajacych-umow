@@ -31,6 +31,19 @@ export function renderExpiryMail(d: ExpiryMailData): { subject: string; html: st
   return { subject, html, text };
 }
 
+/** One-time login code. The code is not in the subject, which shows up in notifications on a locked phone. */
+export function renderCodeMail(code: string, ttlMin: number): { subject: string; html: string; text: string } {
+  const subject = 'Kod logowania do Monitora umów';
+  const html = `<!doctype html><html lang="pl"><body style="font-family:Arial,sans-serif;color:#1f2937">
+<h2 style="margin:0 0 12px">Kod logowania</h2>
+<p style="font-size:28px;letter-spacing:6px;font-weight:bold">${esc(code)}</p>
+<p>Kod jest ważny ${ttlMin} minut i można go użyć tylko raz.</p>
+<p style="color:#6b7280">Jeśli to nie Ty się logujesz, ktoś zna Twoje hasło. Nie podawaj nikomu kodu i powiadom administratora.</p>
+</body></html>`;
+  const text = `Kod logowania: ${code}\nKod jest ważny ${ttlMin} minut i można go użyć tylko raz.\nJeśli to nie Ty się logujesz, ktoś zna Twoje hasło. Nie podawaj nikomu kodu i powiadom administratora.\n`;
+  return { subject, html, text };
+}
+
 @Injectable()
 export class MailService {
   private readonly log = new Logger(MailService.name);

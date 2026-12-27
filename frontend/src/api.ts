@@ -33,6 +33,8 @@ api.interceptors.response.use(
       // The session ran out while the app was not counting (e.g. the computer slept): say so on the login screen.
       if (location.pathname !== '/login') location.assign('/login?session=expired');
     }
+    // The administrator turned the 2FA requirement on while the app was open: reload into the setup screen.
+    if (error.response?.status === 403 && (error.response.data as { code?: string } | undefined)?.code === 'MFA_SETUP_REQUIRED') location.reload();
     return Promise.reject(error);
   },
 );

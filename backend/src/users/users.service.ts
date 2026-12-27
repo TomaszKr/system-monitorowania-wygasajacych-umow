@@ -30,13 +30,17 @@ export class UsersService {
     return this.users.find({ order: { createdAt: 'ASC' } });
   }
 
-  async create(email: string, password: string, role: UserRole): Promise<User> {
+  async create(email: string, password: string, role: UserRole, mfaRequired = true): Promise<User> {
     const normalized = email.toLowerCase();
     if (await this.users.exists({ where: { email: normalized } })) throw new ConflictException('Użytkownik o tym adresie już istnieje');
     const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
-    const user = await this.users.save(this.users.create({ email: normalized, passwordHash, role }));
+    const user = await this.users.save(this.users.create({ email: normalized, passwordHash, role, mfaRequired }));
     await this.settings.insert({ userId: user.id });
     return this.users.findOneOrFail({ where: { id: user.id } });
+  }
+
+  setMfaRequired(id: string, mfaRequired: boolean) {
+    return this.users.update(id, { mfaRequired });
   }
 
   verifyPassword(plain: string, hash: string) {

@@ -2,10 +2,10 @@ import { Body, Controller, Get, HttpCode, Post, Res } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { IsEmail, IsString, MaxLength, MinLength } from 'class-validator';
 import type { Response } from 'express';
-import { AuthUser, CurrentUser, Public } from '../common/decorators';
+import { AllowWithoutMfa, AuthUser, CurrentUser, Public } from '../common/decorators';
 import { AuthService, Session } from './auth.service';
 import { NoSessionRenewal } from './session-renewal.interceptor';
-import { SESSION_COOKIE, SESSION_EXPIRES_HEADER, isCookieSecure, sessionCookieOptions, setSessionCookie, setSessionExpiresHeader } from './session-cookie';
+import { clearChallengeCookie, setChallengeCookie, SESSION_COOKIE, SESSION_EXPIRES_HEADER, isCookieSecure, sessionCookieOptions, setSessionCookie, setSessionExpiresHeader } from './session-cookie';
 
 export class RegisterDto {
   @IsEmail() @MaxLength(255) email!: string;
@@ -17,6 +17,7 @@ export class LoginDto {
   @IsString() @MaxLength(128) password!: string;
 }
 
+@AllowWithoutMfa()
 @Controller('auth')
 export class AuthController {
   private readonly secureCookie: boolean;
@@ -49,13 +50,18 @@ export class AuthController {
 
   @Public() @Post('login') @HttpCode(200)
   async login(@Body() dto: LoginDto, @Res({ passthrough: true }) res: Response) {
-    return this.startSession(res, await this.auth.login(dto.email, dto.password));
+    const result = await this.auth.login(dto.email, dto.password);
+    if (!('challengeToken' in result)) return this.startSession(res, result);
+    // Password accepted, second factor pending: the challenge goes into its own HttpOnly cookie.
+    setChallengeCookie(res, result.challengeToken, result.maxAgeMs, this.secureCookie);
+    return { mfa: { method: result.method, codeSent: result.codeSent } };
   }
 
   /** Public on purpose: an expired session must still be able to clear its cookie. Never renews the session. */
   @Public() @NoSessionRenewal() @Post('logout') @HttpCode(204)
   logout(@Res({ passthrough: true }) res: Response) {
     res.clearCookie(SESSION_COOKIE, sessionCookieOptions(this.secureCookie));
+    clearChallengeCookie(res, this.secureCookie);
   }
 
   @Get('me')
